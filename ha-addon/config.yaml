@@ -1,0 +1,172 @@
+name: Skylight Dashboard
+version: "0.1.0"
+slug: skylight_dashboard
+description: Dark glassmorphism family dashboard (calendar, to-dos, weather, controls) for wall tablets, powered by Home Assistant.
+url: https://github.com/<owner>/<repo>
+arch:
+  - aarch64
+  - amd64
+init: false
+boot: auto
+startup: application
+homeassistant_api: true
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:view-dashboard-variant
+panel_title: Dashboard
+ports:
+  8099/tcp: 8099
+ports_description:
+  8099/tcp: Direct LAN access for the kiosk tablet (no HA login). Set to blank to disable.
+# Home Assistant builds add-ons using only this folder as the Docker build
+# context, but the Dockerfile needs the whole monorepo. Either publish the
+# image (see .github/workflows/addon-image.yml) and uncomment `image:`, or
+# build locally with: docker build -f ha-addon/Dockerfile .
+# image: "ghcr.io/<owner>/skylight-dashboard-{arch}"
+options:
+  title: Family Dashboard
+  perfMode: false
+  defaultView: home
+  weather:
+    entity_id: weather.home_nws
+    forecast: daily
+  calendarDays: 7
+  calendars:
+    - entity_id: calendar.family
+      label: Family
+      color: "#7c9cff"
+    - entity_id: calendar.parent_1
+      label: Parent 1
+      color: "#ff9f7c"
+    - entity_id: calendar.kid_1
+      label: Kid 1
+      color: "#7cffb2"
+    - entity_id: calendar.kid_2
+      label: Kid 2
+      color: "#f7d774"
+  todos:
+    - entity_id: todo.kid_1_daily
+      label: Kid 1
+      person: Kid 1
+    - entity_id: todo.kid_2_daily
+      label: Kid 2
+      person: Kid 2
+    - entity_id: todo.groceries
+      label: Groceries
+  scenes:
+    - entity_id: scene.good_morning
+      label: Good Morning
+    - entity_id: scene.dinner_time
+      label: Dinner Time
+    - entity_id: scene.movie_night
+      label: Movie Night
+    - entity_id: scene.goodnight
+      label: Goodnight
+    - entity_id: scene.away
+      label: Away
+  helpers:
+    night_dim: input_boolean.skylight_night_dim
+    kiosk_screensaver: input_boolean.skylight_kiosk_screensaver
+    dinner_tonight: input_text.skylight_dinner_tonight
+    family_note: input_text.skylight_family_note
+    active_view: input_select.skylight_active_view
+  covers:
+    - entity_id: cover.garage_door
+      label: Garage Door
+  locks:
+    - entity_id: lock.front_door
+      label: Front Door
+  obstruction_sensors:
+    - entity_id: binary_sensor.garage_door_obstruction
+      label: Garage Obstruction
+  cameras:
+    - id: front_door
+      entity_id: camera.front_door
+      label: Front Door
+  lights:
+    - entity_id: light.living_room
+      label: Living Room
+  fans:
+    - entity_id: fan.bedroom
+      label: Bedroom Fan
+  media_players:
+    - entity_id: media_player.living_room
+      label: Living Room Speaker
+  climate:
+    - entity_id: climate.main_floor
+      label: Main Floor
+  telemetry_sensors:
+    - entity_id: sensor.outdoor_temperature
+      label: Outside
+  safety_sensors:
+    - entity_id: binary_sensor.smoke_detector
+      label: Smoke
+  persons:
+    - entity_id: person.parent_1
+      label: Parent 1
+    - entity_id: person.kid_1
+      label: Kid 1
+  homeInfo: []
+schema:
+  title: str
+  perfMode: bool
+  defaultView: list(home|calendar|chores|cameras|controls|floorplan)
+  weather:
+    entity_id: str?
+    forecast: list(daily|hourly|twice_daily)
+  calendarDays: int(1,31)
+  calendars:
+    - entity_id: str
+      label: str?
+      color: str?
+  todos:
+    - entity_id: str
+      label: str?
+      person: str?
+  scenes:
+    - entity_id: str
+      label: str?
+  helpers:
+    night_dim: str?
+    kiosk_screensaver: str?
+    dinner_tonight: str?
+    family_note: str?
+    active_view: str?
+  covers:
+    - entity_id: str
+      label: str?
+  locks:
+    - entity_id: str
+      label: str?
+  obstruction_sensors:
+    - entity_id: str
+      label: str?
+  cameras:
+    - id: str?
+      entity_id: str
+      label: str?
+      refreshSeconds: int(5,3600)?
+  lights:
+    - entity_id: str
+      label: str?
+  fans:
+    - entity_id: str
+      label: str?
+  media_players:
+    - entity_id: str
+      label: str?
+  climate:
+    - entity_id: str
+      label: str?
+  telemetry_sensors:
+    - entity_id: str
+      label: str?
+  safety_sensors:
+    - entity_id: str
+      label: str?
+  persons:
+    - entity_id: str
+      label: str?
+  homeInfo:
+    - entity_id: str
+      label: str?

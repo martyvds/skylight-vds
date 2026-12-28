@@ -1,0 +1,21 @@
+# Standalone LAN testing without the HA add-on.
+#   cp config.example.yaml config.local.yaml
+#   cp .env.example .env    # set HA_URL + HA_TOKEN (omit both for demo mode)
+#   docker compose up --build
+services:
+  dashboard:
+    build:
+      context: .
+      dockerfile: ha-addon/Dockerfile
+    image: skylight-dashboard:local
+    restart: unless-stopped
+    ports:
+      - "8099:8099"
+    environment:
+      HA_URL: ${HA_URL:-}
+      HA_TOKEN: ${HA_TOKEN:-}
+      CONFIG_PATH: /config/config.local.yaml
+      PERF_MODE: ${PERF_MODE:-}
+      TZ: ${TZ:-UTC}
+    volumes:
+      - ./config.local.yaml:/config/config.local.yaml:ro

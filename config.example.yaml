@@ -1,0 +1,121 @@
+# Copy to config.local.yaml (git-ignored) and edit.
+# HA credentials are NOT stored here: set HA_URL and HA_TOKEN env vars
+# (standalone) or run as the Home Assistant add-on (uses SUPERVISOR_TOKEN).
+#
+# Every entity list item takes `entity_id` (canonical). The legacy key
+# `entity` is still accepted as an alias. `label` is optional everywhere and
+# defaults to the title-cased object id. All ids below are placeholders.
+
+title: "Family Dashboard"
+perfMode: false          # true disables backdrop blur (slow GPUs)
+defaultView: home        # home | calendar | chores | cameras | controls | floorplan
+
+# --- Weather: one weather.* entity ------------------------------------------
+weather:
+  entity_id: weather.home_nws
+  forecast: daily        # daily | hourly | twice_daily
+
+# --- Calendars: calendar.* with label + color ------------------------------
+calendarDays: 7          # look-ahead window
+calendars:
+  - entity_id: calendar.family
+    label: Family
+    color: "#7c9cff"
+  - entity_id: calendar.parent_1
+    label: Parent 1
+    color: "#ff9f7c"
+  - entity_id: calendar.kid_1
+    label: Kid 1
+    color: "#7cffb2"
+  - entity_id: calendar.kid_2
+    label: Kid 2
+    color: "#f7d774"
+
+# --- To-dos / chores: todo.* with optional person ---------------------------
+todos:
+  - entity_id: todo.kid_1_daily
+    label: Kid 1
+    person: Kid 1
+  - entity_id: todo.kid_2_daily
+    label: Kid 2
+    person: Kid 2
+  - entity_id: todo.groceries
+    label: Groceries
+
+# --- Scenes: scene.* ---------------------------------------------------------
+scenes:
+  - entity_id: scene.good_morning
+    label: Good Morning
+  - entity_id: scene.dinner_time
+    label: Dinner Time
+  - entity_id: scene.movie_night
+    label: Movie Night
+  - entity_id: scene.goodnight
+    label: Goodnight
+  - entity_id: scene.away
+    label: Away
+
+# --- Dashboard helpers (all optional; remove a line to disable it) ----------
+helpers:
+  night_dim: input_boolean.skylight_night_dim                  # on → dim mode
+  kiosk_screensaver: input_boolean.skylight_kiosk_screensaver  # on → screensaver
+  dinner_tonight: input_text.skylight_dinner_tonight           # "Dinner tonight"
+  family_note: input_text.skylight_family_note                 # header note
+  active_view: input_select.skylight_active_view               # options: Home, Calendar, Chores, Cameras, Controls
+
+# --- Garage & locks ----------------------------------------------------------
+covers:                  # cover.*
+  - entity_id: cover.garage_door
+    label: Garage Door
+locks:                   # lock.*
+  - entity_id: lock.front_door
+    label: Front Door
+  - entity_id: lock.back_door
+    label: Back Door
+obstruction_sensors:     # binary_sensor.* (on = obstructed)
+  - entity_id: binary_sensor.garage_door_obstruction
+    label: Garage Obstruction
+
+# --- Cameras: camera.*, proxied at /api/cameras/<id> -------------------------
+cameras:
+  - id: front_door       # URL id (defaults to the entity object id)
+    entity_id: camera.front_door
+    label: Front Door
+    # refreshSeconds: 10
+  - id: driveway
+    entity_id: camera.driveway
+    label: Driveway
+
+# --- Controls & telemetry ----------------------------------------------------
+lights:                  # light.*
+  - entity_id: light.living_room
+    label: Living Room
+  - entity_id: light.kitchen
+    label: Kitchen
+fans:                    # fan.*
+  - entity_id: fan.bedroom
+    label: Bedroom Fan
+media_players:           # media_player.*
+  - entity_id: media_player.living_room
+    label: Living Room Speaker
+climate:                 # climate.* (single entity or list; thermostat slot)
+  - entity_id: climate.main_floor
+    label: Main Floor
+telemetry_sensors:       # sensor.*
+  - entity_id: sensor.outdoor_temperature
+    label: Outside
+  - entity_id: sensor.indoor_humidity
+    label: Humidity
+safety_sensors:          # binary_sensor.* (smoke, CO, leak; on = alert)
+  - entity_id: binary_sensor.smoke_detector
+    label: Smoke
+  - entity_id: binary_sensor.water_leak
+    label: Water Leak
+persons:                 # person.*
+  - entity_id: person.parent_1
+    label: Parent 1
+  - entity_id: person.kid_1
+    label: Kid 1
+
+# --- Extra status tiles (optional, any domain) ------------------------------
+homeInfo: []
