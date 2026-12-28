@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Unit tests
+        run: npm test
+      - name: Build server
+        run: npm run build -w apps/server
+      - name: Build web (chrome95 target)
+        run: npm run build -w apps/web
+      - name: Privacy guard (no private IPs / MACs in tracked files)
+        run: |
+          if git grep -nIE '\b(192\.168|10\.[0-9]+\.[0-9]+\.[0-9]+|172\.(1[6-9]|2[0-9]|3[01])\.)|([0-9a-f]{2}:){5}[0-9a-f]{2}' -- ':!package-lock.json'; then
+            echo "Private IP or MAC address found. Use generic placeholders." >&2
+            exit 1
+          fi

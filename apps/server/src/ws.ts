@@ -1,0 +1,84 @@
+import type { Server } from 'node:http';
+import { WebSocketServer, WebSocket } from 'ws';
+import { configuredEntities, type RuntimeConfig } from './config.js';
+import type { HaClient, HaState } from './ha/types.js';
+
+export interface LiveMessageSnapshot {
+  type: 'snapshot';
+  demo: boolean;
+  haConnected: boolean;
+  states: Record<string, HaState>;
+}
+export interface LiveMessageState {
+  type: 'state';
+  entityId: string;
+  state: HaState | null;
+}
+
+/**
+ * /ws live proxy: sends an initial snapshot of configured entities, then
+ * forwards state_changed events for configured entities only.
+ */
+export function attachLiveSocket(server: Server, config: RuntimeConfig, ha: HaClient) {
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 4096 });
+  const allowed = configuredEntities(config.dashboard);
+
+  server.on('upgrade', (req, socket, head) => {
+    const url = new URL(req.url ?? '/', 'http://localhost');
+    if (url.pathname !== '/ws') {
+      socket.destroy();
+      return;
+    }
+    wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
+  });
+
+  wss.on('connection', async (ws: WebSocket & { isAlive?: boolean }) => {
+    ws.isAlive = true;
+    ws.on('pong', () => (ws.isAlive = true));
+    ws.on('message', (raw) => {
+      // Only app-level pings are accepted from browsers.
+      if (raw.toString() === 'ping' && ws.readyState === WebSocket.OPEN) ws.send('{"type":"pong"}');
+    });
+    try {
+      const all = await ha.getStates();
+      const states: Record<string, HaState> = {};
+      for (const s of all) if (allowed.has(s.entity_id)) states[s.entity_id] = s;
+      const msg: LiveMessageSnapshot = { type: 'snapshot', demo: config.demo, haConnected: ha.isConnected(), states };
+      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
+    } catch {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'snapshot', demo: config.demo, haConnected: false, states: {} }));
+      }
+    }
+  });
+
+  const unsubscribe = ha.onStateChange((entityId, state) => {
+    if (!allowed.has(entityId)) return;
+    const payload = JSON.stringify({ type: 'state', entityId, state } satisfies LiveMessageState);
+    for (const client of wss.clients) {
+      if (client.readyState === WebSocket.OPEN) client.send(payload);
+    }
+  });
+
+  const heartbeat = setInterval(() => {
+    for (const c of wss.clients as Set<WebSocket & { isAlive?: boolean }>) {
+      if (c.isAlive === false) {
+        c.terminate();
+        continue;
+      }
+      c.isAlive = false;
+      c.ping();
+    }
+  }, 30_000);
+  heartbeat.unref();
+
+  return {
+    wss,
+    close() {
+      clearInterval(heartbeat);
+      unsubscribe();
+      for (const c of wss.clients) c.terminate();
+      wss.close();
+    },
+  };
+}

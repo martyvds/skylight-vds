@@ -1,0 +1,613 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { parse as parseYaml } from 'yaml';
+import { z } from 'zod';
+
+/* ------------------------------------------------------------------ */
+/* Schema (the "HA entity contract", see docs/architecture.md)          */
+/* ------------------------------------------------------------------ */
+
+/** Dashboard views (tabs). `floorplan` is the v2 stub and is local-only. */
+export const VIEW_IDS = ['home', 'calendar', 'chores', 'cameras', 'controls', 'floorplan'] as const;
+export type ViewId = (typeof VIEW_IDS)[number];
+
+/** Options of the `active_view` input_select helper, in order. */
+export const ACTIVE_VIEW_OPTIONS = ['Home', 'Calendar', 'Chores', 'Cameras', 'Controls'] as const;
+
+const ENTITY_RE = /^[a-z_]+\.[a-z0-9_]+$/;
+
+/** "" / null → undefined, trims strings. Add-on options send blanks for cleared fields. */
+function blank(v: unknown): unknown {
+  if (v === null) return undefined;
+  if (typeof v === 'string') return v.trim() === '' ? undefined : v.trim();
+  return v;
+}
+
+function entityIdOf(domains: readonly string[] | null) {
+  return z
+    .string()
+    .regex(ENTITY_RE, 'must be a Home Assistant entity id like "light.living_room"')
+    .refine((id) => domains === null || domains.includes(id.split('.')[0]!), {
+      message: `must be a ${(domains ?? []).map((d) => `${d}.*`).join(' or ')} entity`,
+    });
+}
+
+/**
+ * Accept `entity_id` (canonical), `entity` (legacy alias) or a bare entity-id
+ * string for list items.
+ */
+function aliasEntity(v: unknown): unknown {
+  if (typeof v === 'string') return { entity_id: v.trim() };
+  if (v && typeof v === 'object' && !Array.isArray(v)) {
+    const o = { ...(v as Record<string, unknown>) };
+    if (blank(o.entity_id) === undefined && blank(o.entity) !== undefined) o.entity_id = o.entity;
+    delete o.entity;
+    return o;
+  }
+  return v;
+}
+
+const optText = z.preprocess(blank, z.string().min(1).optional());
+
+function item<T extends z.ZodRawShape>(domains: readonly string[] | null, extra: T) {
+  return z.preprocess(aliasEntity, z.object({ entity_id: entityIdOf(domains), label: optText, ...extra }));
+}
+const plainItem = (domains: readonly string[] | null) => item(domains, {});
+const list = <S extends z.ZodTypeAny>(s: S) => z.array(s).nullish();
+
+/** Optional single helper entity id: string, `{ entity_id }`, or blank. */
+function helperEntity(domain: string) {
+  return z.preprocess((v) => {
+    if (v && typeof v === 'object' && !Array.isArray(v)) {
+      const o = aliasEntity(v) as Record<string, unknown>;
+      return blank(o.entity_id);
+    }
+    return blank(v);
+  }, entityIdOf([domain]).optional());
+}
+
+const calendarItem = item(['calendar'], {
+  color: z.preprocess(
+    blank,
+    z
+      .string()
+      .regex(/^#[0-9a-fA-F]{3,8}$/)
+      .optional(),
+  ),
+});
+
+const todoItem = item(['todo'], { person: optText });
+
+const slug = z.preprocess(
+  blank,
+  z
+    .string()
+    .regex(/^[a-z0-9_-]+$/, 'must be lowercase letters, digits, "_" or "-"')
+    .optional(),
+);
+
+const cameraItem = item(['camera'], {
+  /** Short id used in /api/cameras/:id URLs. Defaults to the entity object id. */
+  id: slug,
+  /** Legacy alias of `id`. */
+  key: slug,
+  refreshSeconds: z.preprocess(blank, z.number().int().min(5).max(3600).optional()),
+});
+
+const climateItem = plainItem(['climate']);
+/** Climate may be a single entity (string or object) or a list. */
+const climateSchema = z.union([z.array(climateItem), climateItem]).nullish();
+
+const calendarsSchema = z.union([
+  z.array(calendarItem),
+  z.object({
+    days: z.number().int().min(1).max(31).optional(),
+    items: z.array(calendarItem).default([]),
+  }),
+]);
+
+const weatherSchema = z.preprocess(
+  (v) => {
+    if (v === null || v === undefined) return null;
+    const o = aliasEntity(v);
+    if (o && typeof o === 'object' && blank((o as Record<string, unknown>).entity_id) === undefined) return null;
+    return o;
+  },
+  z
+    .object({
+      entity_id: entityIdOf(['weather']),
+      forecast: z.preprocess(blank, z.enum(['daily', 'hourly', 'twice_daily']).default('daily')),
+    })
+    .nullable(),
+);
+
+const helpersSchema = z
+  .object({
+    night_dim: helperEntity('input_boolean'),
+    kiosk_screensaver: helperEntity('input_boolean'),
+    dinner_tonight: helperEntity('input_text'),
+    family_note: helperEntity('input_text'),
+    active_view: helperEntity('input_select'),
+  })
+  .nullish();
+
+const rawSchema = z.object({
+  title: z.preprocess(blank, z.string().default('Family Dashboard')),
+  perfMode: z.boolean().default(false),
+  defaultView: z.preprocess(
+    (v) => (v === 'dashboard' ? 'home' : blank(v)),
+    z.enum(VIEW_IDS).default('home'),
+  ),
+  weather: weatherSchema.optional(),
+  calendars: calendarsSchema.nullish(),
+  /** Flat look-ahead window (the add-on options form). */
+  calendarDays: z.number().int().min(1).max(31).optional(),
+  todos: list(todoItem),
+  scenes: list(plainItem(['scene'])),
+  helpers: helpersSchema,
+  // garage & locks
+  covers: list(plainItem(['cover'])),
+  locks: list(plainItem(['lock'])),
+  obstruction_sensors: list(plainItem(['binary_sensor'])),
+  cameras: list(cameraItem),
+  // controls / telemetry
+  lights: list(plainItem(['light'])),
+  fans: list(plainItem(['fan'])),
+  media_players: list(plainItem(['media_player'])),
+  climate: climateSchema,
+  telemetry_sensors: list(plainItem(['sensor'])),
+  safety_sensors: list(plainItem(['binary_sensor'])),
+  persons: list(plainItem(['person'])),
+  /** Extra free-form status tiles (any domain). */
+  homeInfo: list(plainItem(null)),
+  /** Legacy nested grouping (still accepted, merged into the flat lists). */
+  controls: z
+    .object({
+      scenes: list(plainItem(['scene'])),
+      lights: list(plainItem(['light'])),
+      fans: list(plainItem(['fan'])),
+      media_players: list(plainItem(['media_player'])),
+      climate: climateSchema,
+    })
+    .nullish(),
+});
+
+/* ------------------------------------------------------------------ */
+/* Normalized types                                                    */
+/* ------------------------------------------------------------------ */
+
+export interface LabeledEntity {
+  entity_id: string;
+  label: string;
+}
+export interface CalendarEntity extends LabeledEntity {
+  color: string;
+}
+export interface TodoEntity extends LabeledEntity {
+  person: string | null;
+}
+export interface CameraEntity extends LabeledEntity {
+  id: string;
+  refreshSeconds: number;
+}
+
+export type HelperKey = 'night_dim' | 'kiosk_screensaver' | 'dinner_tonight' | 'family_note' | 'active_view';
+export type HelpersConfig = Record<HelperKey, string | null>;
+export const HELPER_KEYS: readonly HelperKey[] = [
+  'night_dim',
+  'kiosk_screensaver',
+  'dinner_tonight',
+  'family_note',
+  'active_view',
+];
+
+export interface DashboardConfig {
+  title: string;
+  perfMode: boolean;
+  defaultView: ViewId;
+  weather: { entity_id: string; forecast: 'daily' | 'hourly' | 'twice_daily' } | null;
+  calendars: CalendarEntity[];
+  calendarDays: number;
+  todos: TodoEntity[];
+  scenes: LabeledEntity[];
+  helpers: HelpersConfig;
+  covers: LabeledEntity[];
+  locks: LabeledEntity[];
+  obstruction_sensors: LabeledEntity[];
+  cameras: CameraEntity[];
+  lights: LabeledEntity[];
+  fans: LabeledEntity[];
+  media_players: LabeledEntity[];
+  climate: LabeledEntity[];
+  telemetry_sensors: LabeledEntity[];
+  safety_sensors: LabeledEntity[];
+  persons: LabeledEntity[];
+  homeInfo: LabeledEntity[];
+}
+
+export type HaMode = 'supervisor' | 'standalone' | 'demo';
+
+export interface HaConnection {
+  mode: HaMode;
+  /** REST base, e.g. http://homeassistant.local:8123/api (no trailing slash). */
+  restBase: string;
+  /** WebSocket URL, e.g. ws://homeassistant.local:8123/api/websocket */
+  wsUrl: string;
+  token: string;
+}
+
+export interface RuntimeConfig {
+  dashboard: DashboardConfig;
+  ha: HaConnection;
+  demo: boolean;
+  port: number;
+  host: string;
+  webDist: string | null;
+  /** Where the dashboard config was loaded from (for logs). */
+  source: string;
+}
+
+const DEFAULT_COLORS = ['#7c9cff', '#ff9f7c', '#7cffb2', '#f7d774', '#d69cff', '#7ce8ff'];
+
+export function objectId(entityId: string): string {
+  return entityId.split('.')[1] ?? entityId;
+}
+
+function objectIdLabel(entityId: string): string {
+  return objectId(entityId)
+    .split('_')
+    .filter(Boolean)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(' ');
+}
+
+function withLabel(e: { entity_id: string; label?: string }): LabeledEntity {
+  return { entity_id: e.entity_id, label: e.label ?? objectIdLabel(e.entity_id) };
+}
+
+/** Concatenate lists, normalize labels, drop duplicate entity ids (first wins). */
+function merge(...lists: Array<ReadonlyArray<{ entity_id: string; label?: string }> | null | undefined>): LabeledEntity[] {
+  const seen = new Set<string>();
+  const out: LabeledEntity[] = [];
+  for (const l of lists) {
+    for (const e of l ?? []) {
+      if (seen.has(e.entity_id)) continue;
+      seen.add(e.entity_id);
+      out.push(withLabel(e));
+    }
+  }
+  return out;
+}
+
+function asList<T>(v: T | T[] | null | undefined): T[] {
+  if (v === null || v === undefined) return [];
+  return Array.isArray(v) ? v : [v];
+}
+
+export class ConfigError extends Error {}
+
+/** Validate + normalize a raw config object (from YAML or options.json). */
+export function normalizeConfig(raw: unknown): DashboardConfig {
+  const result = rawSchema.safeParse(raw ?? {});
+  if (!result.success) {
+    const issues = result.error.issues
+      .map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`)
+      .join('; ');
+    throw new ConfigError(`Invalid dashboard config: ${issues}`);
+  }
+  const c = result.data;
+
+  let calendarItems: z.infer<typeof calendarItem>[] = [];
+  let days = c.calendarDays ?? 7;
+  if (Array.isArray(c.calendars)) {
+    calendarItems = c.calendars;
+  } else if (c.calendars) {
+    calendarItems = c.calendars.items;
+    if (c.calendars.days) days = c.calendars.days;
+  }
+
+  const cameraIds = new Set<string>();
+  const cameras: CameraEntity[] = (c.cameras ?? []).map((cam) => {
+    const id = cam.id ?? cam.key ?? objectId(cam.entity_id);
+    if (cameraIds.has(id)) throw new ConfigError(`Invalid dashboard config: cameras: duplicate id "${id}"`);
+    cameraIds.add(id);
+    return { ...withLabel(cam), id, refreshSeconds: cam.refreshSeconds ?? 10 };
+  });
+
+  const h = c.helpers ?? {};
+  const helpers: HelpersConfig = {
+    night_dim: h.night_dim ?? null,
+    kiosk_screensaver: h.kiosk_screensaver ?? null,
+    dinner_tonight: h.dinner_tonight ?? null,
+    family_note: h.family_note ?? null,
+    active_view: h.active_view ?? null,
+  };
+
+  return {
+    title: c.title,
+    perfMode: c.perfMode,
+    defaultView: c.defaultView,
+    weather: c.weather ? { entity_id: c.weather.entity_id, forecast: c.weather.forecast } : null,
+    calendars: calendarItems.map((cal, i) => ({
+      ...withLabel(cal),
+      color: cal.color ?? DEFAULT_COLORS[i % DEFAULT_COLORS.length]!,
+    })),
+    calendarDays: days,
+    todos: (c.todos ?? []).map((t) => ({ ...withLabel(t), person: t.person ?? null })),
+    scenes: merge(c.scenes, c.controls?.scenes),
+    helpers,
+    covers: merge(c.covers),
+    locks: merge(c.locks),
+    obstruction_sensors: merge(c.obstruction_sensors),
+    cameras,
+    lights: merge(c.lights, c.controls?.lights),
+    fans: merge(c.fans, c.controls?.fans),
+    media_players: merge(c.media_players, c.controls?.media_players),
+    climate: merge(asList(c.climate), asList(c.controls?.climate)),
+    telemetry_sensors: merge(c.telemetry_sensors),
+    safety_sensors: merge(c.safety_sensors),
+    persons: merge(c.persons),
+    homeInfo: merge(c.homeInfo),
+  };
+}
+
+/** The built-in generic config used when no config file exists (demo out of the box). */
+export const DEMO_DASHBOARD_RAW = {
+  title: 'Family Dashboard',
+  perfMode: false,
+  defaultView: 'home',
+  weather: { entity_id: 'weather.home_nws', forecast: 'daily' },
+  calendarDays: 7,
+  calendars: [
+    { entity_id: 'calendar.family', label: 'Family', color: '#7c9cff' },
+    { entity_id: 'calendar.parent_1', label: 'Parent 1', color: '#ff9f7c' },
+    { entity_id: 'calendar.kid_1', label: 'Kid 1', color: '#7cffb2' },
+    { entity_id: 'calendar.kid_2', label: 'Kid 2', color: '#f7d774' },
+  ],
+  todos: [
+    { entity_id: 'todo.kid_1_daily', label: 'Kid 1', person: 'Kid 1' },
+    { entity_id: 'todo.kid_2_daily', label: 'Kid 2', person: 'Kid 2' },
+    { entity_id: 'todo.family_chores', label: 'Family chores' },
+    { entity_id: 'todo.groceries', label: 'Groceries' },
+  ],
+  scenes: [
+    { entity_id: 'scene.good_morning', label: 'Good Morning' },
+    { entity_id: 'scene.dinner_time', label: 'Dinner Time' },
+    { entity_id: 'scene.movie_night', label: 'Movie Night' },
+    { entity_id: 'scene.goodnight', label: 'Goodnight' },
+    { entity_id: 'scene.away', label: 'Away' },
+  ],
+  helpers: {
+    night_dim: 'input_boolean.skylight_night_dim',
+    kiosk_screensaver: 'input_boolean.skylight_kiosk_screensaver',
+    dinner_tonight: 'input_text.skylight_dinner_tonight',
+    family_note: 'input_text.skylight_family_note',
+    active_view: 'input_select.skylight_active_view',
+  },
+  covers: [{ entity_id: 'cover.garage_door', label: 'Garage Door' }],
+  locks: [
+    { entity_id: 'lock.front_door', label: 'Front Door' },
+    { entity_id: 'lock.back_door', label: 'Back Door' },
+  ],
+  obstruction_sensors: [{ entity_id: 'binary_sensor.garage_door_obstruction', label: 'Garage Obstruction' }],
+  cameras: [
+    { id: 'front_door', entity_id: 'camera.front_door', label: 'Front Door' },
+    { id: 'driveway', entity_id: 'camera.driveway', label: 'Driveway' },
+    { id: 'backyard', entity_id: 'camera.backyard', label: 'Backyard' },
+    { id: 'garage', entity_id: 'camera.garage', label: 'Garage' },
+  ],
+  lights: [
+    { entity_id: 'light.living_room', label: 'Living Room' },
+    { entity_id: 'light.kitchen', label: 'Kitchen' },
+    { entity_id: 'light.dining_room', label: 'Dining Room' },
+    { entity_id: 'light.porch', label: 'Porch' },
+  ],
+  fans: [{ entity_id: 'fan.bedroom', label: 'Bedroom Fan' }],
+  media_players: [{ entity_id: 'media_player.living_room', label: 'Living Room Speaker' }],
+  climate: [{ entity_id: 'climate.main_floor', label: 'Main Floor' }],
+  telemetry_sensors: [
+    { entity_id: 'sensor.outdoor_temperature', label: 'Outside' },
+    { entity_id: 'sensor.indoor_temperature', label: 'Inside' },
+    { entity_id: 'sensor.indoor_humidity', label: 'Humidity' },
+    { entity_id: 'sensor.energy_today', label: 'Energy Today' },
+  ],
+  safety_sensors: [
+    { entity_id: 'binary_sensor.smoke_detector', label: 'Smoke' },
+    { entity_id: 'binary_sensor.co_detector', label: 'CO' },
+    { entity_id: 'binary_sensor.water_leak', label: 'Water Leak' },
+  ],
+  persons: [
+    { entity_id: 'person.parent_1', label: 'Parent 1' },
+    { entity_id: 'person.parent_2', label: 'Parent 2' },
+    { entity_id: 'person.kid_1', label: 'Kid 1' },
+    { entity_id: 'person.kid_2', label: 'Kid 2' },
+  ],
+  homeInfo: [],
+};
+
+/* ------------------------------------------------------------------ */
+/* Loading                                                              */
+/* ------------------------------------------------------------------ */
+
+export interface LoadOptions {
+  env?: NodeJS.ProcessEnv;
+  cwd?: string;
+  /** Injected for tests. */
+  fileExists?: (p: string) => boolean;
+  readFile?: (p: string) => string;
+}
+
+function truthy(v: string | undefined): boolean | undefined {
+  if (v === undefined || v === '') return undefined;
+  return ['1', 'true', 'yes', 'on'].includes(v.toLowerCase());
+}
+
+export function resolveHaConnection(env: NodeJS.ProcessEnv): HaConnection {
+  if (truthy(env.DEMO) === true) {
+    return { mode: 'demo', restBase: '', wsUrl: '', token: '' };
+  }
+  if (env.SUPERVISOR_TOKEN) {
+    return {
+      mode: 'supervisor',
+      restBase: 'http://supervisor/core/api',
+      wsUrl: 'ws://supervisor/core/websocket',
+      token: env.SUPERVISOR_TOKEN,
+    };
+  }
+  if (env.HA_URL && env.HA_TOKEN) {
+    const base = env.HA_URL.replace(/\/+$/, '');
+    let wsBase: string;
+    if (base.startsWith('https://')) wsBase = 'wss://' + base.slice('https://'.length);
+    else if (base.startsWith('http://')) wsBase = 'ws://' + base.slice('http://'.length);
+    else throw new ConfigError('HA_URL must start with http:// or https://');
+    return {
+      mode: 'standalone',
+      restBase: `${base}/api`,
+      wsUrl: `${wsBase}/api/websocket`,
+      token: env.HA_TOKEN,
+    };
+  }
+  return { mode: 'demo', restBase: '', wsUrl: '', token: '' };
+}
+
+export function loadConfig(opts: LoadOptions = {}): RuntimeConfig {
+  const env = opts.env ?? process.env;
+  const cwd = opts.cwd ?? process.cwd();
+  const exists = opts.fileExists ?? ((p: string) => fs.existsSync(p));
+  const read = opts.readFile ?? ((p: string) => fs.readFileSync(p, 'utf8'));
+
+  let raw: unknown = undefined;
+  let source = 'built-in demo config';
+
+  const optionsPath = env.OPTIONS_PATH ?? '/data/options.json';
+  const useOptions = Boolean(env.OPTIONS_PATH) || Boolean(env.SUPERVISOR_TOKEN);
+
+  if (useOptions && exists(optionsPath)) {
+    try {
+      raw = JSON.parse(read(optionsPath));
+    } catch (err) {
+      throw new ConfigError(`Failed to parse ${optionsPath}: ${(err as Error).message}`);
+    }
+    source = optionsPath;
+  } else {
+    const candidates = env.CONFIG_PATH
+      ? [path.resolve(cwd, env.CONFIG_PATH)]
+      : [path.resolve(cwd, 'config.local.yaml'), path.resolve(cwd, '../../config.local.yaml')];
+    const found = candidates.find((p) => exists(p));
+    if (env.CONFIG_PATH && !found) {
+      throw new ConfigError(`CONFIG_PATH points to a missing file: ${env.CONFIG_PATH}`);
+    }
+    if (found) {
+      try {
+        raw = parseYaml(read(found)) ?? {};
+      } catch (err) {
+        throw new ConfigError(`Failed to parse ${found}: ${(err as Error).message}`);
+      }
+      source = found;
+    }
+  }
+
+  const ha = resolveHaConnection(env);
+  const demo = ha.mode === 'demo';
+
+  // With no config file at all, use the generic demo layout so the UI renders.
+  const dashboard = normalizeConfig(raw === undefined ? DEMO_DASHBOARD_RAW : raw);
+
+  const perfOverride = truthy(env.PERF_MODE);
+  if (perfOverride !== undefined) dashboard.perfMode = perfOverride;
+  if (env.DASHBOARD_TITLE) dashboard.title = env.DASHBOARD_TITLE;
+
+  const port = Number(env.PORT ?? 8099);
+  if (!Number.isInteger(port) || port <= 0 || port > 65535) {
+    throw new ConfigError(`Invalid PORT: ${env.PORT}`);
+  }
+
+  return {
+    dashboard,
+    ha,
+    demo,
+    port,
+    host: env.HOST ?? '0.0.0.0',
+    webDist: env.WEB_DIST ?? null,
+    source,
+  };
+}
+
+/** Every list-valued category of the config, in display order. */
+export function entityLists(d: DashboardConfig): LabeledEntity[][] {
+  return [
+    d.calendars,
+    d.todos,
+    d.scenes,
+    d.covers,
+    d.locks,
+    d.obstruction_sensors,
+    d.cameras,
+    d.lights,
+    d.fans,
+    d.media_players,
+    d.climate,
+    d.telemetry_sensors,
+    d.safety_sensors,
+    d.persons,
+    d.homeInfo,
+  ];
+}
+
+/** Configured helper entity ids (non-null). */
+export function helperEntities(d: DashboardConfig): string[] {
+  return HELPER_KEYS.map((k) => d.helpers[k]).filter((x): x is string => x !== null);
+}
+
+/** Every entity id referenced by the config (used for WS filtering + service allowlist). */
+export function configuredEntities(d: DashboardConfig): Set<string> {
+  const ids = new Set<string>();
+  if (d.weather) ids.add(d.weather.entity_id);
+  for (const l of entityLists(d)) for (const e of l) ids.add(e.entity_id);
+  for (const id of helperEntities(d)) ids.add(id);
+  return ids;
+}
+
+/** UI-safe projection of the config. Never includes HA URL or tokens. */
+export function publicConfig(rc: RuntimeConfig) {
+  const d = rc.dashboard;
+  const n = (...ls: unknown[][]) => ls.reduce((a, l) => a + l.length, 0);
+  return {
+    title: d.title,
+    perfMode: d.perfMode,
+    defaultView: d.defaultView,
+    demo: rc.demo,
+    widgets: {
+      weather: d.weather !== null,
+      calendar: d.calendars.length > 0,
+      todos: d.todos.length > 0,
+      controls: n(d.scenes, d.lights, d.fans, d.media_players, d.climate, d.covers, d.locks) > 0,
+      homeInfo:
+        n(d.homeInfo, d.covers, d.locks, d.obstruction_sensors, d.telemetry_sensors, d.safety_sensors, d.persons) > 0 ||
+        d.helpers.dinner_tonight !== null ||
+        d.helpers.family_note !== null,
+      cameras: d.cameras.length > 0,
+    },
+    weather: d.weather,
+    calendars: d.calendars,
+    calendarDays: d.calendarDays,
+    todos: d.todos,
+    scenes: d.scenes,
+    helpers: d.helpers,
+    activeViewOptions: [...ACTIVE_VIEW_OPTIONS],
+    covers: d.covers,
+    locks: d.locks,
+    obstruction_sensors: d.obstruction_sensors,
+    cameras: d.cameras.map((c) => ({ id: c.id, entity_id: c.entity_id, label: c.label, refreshSeconds: c.refreshSeconds })),
+    lights: d.lights,
+    fans: d.fans,
+    media_players: d.media_players,
+    climate: d.climate,
+    telemetry_sensors: d.telemetry_sensors,
+    safety_sensors: d.safety_sensors,
+    persons: d.persons,
+    homeInfo: d.homeInfo,
+  };
+}
+
+export type PublicConfig = ReturnType<typeof publicConfig>;
