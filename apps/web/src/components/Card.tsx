@@ -1,0 +1,57 @@
+import type { ReactNode } from 'react';
+import { formatAge } from '../lib/cache';
+import type { ResourceStatus } from '../lib/useResource';
+
+interface CardProps {
+  title: string;
+  children: ReactNode;
+  className?: string;
+  status?: ResourceStatus;
+  updatedAt?: number | null;
+  action?: ReactNode;
+}
+
+export function Card({ title, children, className = '', status, updatedAt, action }: CardProps) {
+  return (
+    <section className={`glass flex min-h-0 flex-col p-4 ${className}`}>
+      <header className="mb-3 flex min-h-[24px] items-center justify-between gap-2">
+        <h2 className="card-title">{title}</h2>
+        <div className="flex items-center gap-2">
+          {status && <StaleBadge status={status} updatedAt={updatedAt ?? null} />}
+          {action}
+        </div>
+      </header>
+      <div className="flex min-h-0 flex-1 flex-col">{children}</div>
+    </section>
+  );
+}
+
+export function StaleBadge({ status, updatedAt }: { status: ResourceStatus; updatedAt: number | null }) {
+  if (status === 'live' || status === 'loading') return null;
+  const offline = status === 'offline';
+  return (
+    <span
+      className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+        offline ? 'bg-amber-400/15 text-amber-200' : 'bg-white/10 text-white/60'
+      }`}
+      title={updatedAt ? `Last updated ${new Date(updatedAt).toLocaleString()}` : undefined}
+    >
+      {offline ? 'Offline' : 'Stale'}
+      {updatedAt ? ` · ${formatAge(updatedAt)}` : ''}
+    </span>
+  );
+}
+
+export function Empty({ children }: { children: ReactNode }) {
+  return <div className="flex flex-1 items-center justify-center text-sm text-white/45">{children}</div>;
+}
+
+export function Skeleton({ lines = 3 }: { lines?: number }) {
+  return (
+    <div className="flex flex-col gap-2">
+      {Array.from({ length: lines }, (_, i) => (
+        <div key={i} className="h-10 rounded-xl bg-white/5" />
+      ))}
+    </div>
+  );
+}

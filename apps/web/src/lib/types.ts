@@ -1,0 +1,200 @@
+// Response shapes of the BFF (apps/server). Keep in sync with apps/server/src/app.ts.
+
+export interface LabeledEntity {
+  entity_id: string;
+  label: string;
+}
+
+export type HelperKey = 'night_dim' | 'kiosk_screensaver' | 'dinner_tonight' | 'family_note' | 'active_view';
+
+/** GET /api/config (publicConfig in apps/server/src/config.ts). */
+export interface UiConfig {
+  title: string;
+  perfMode: boolean;
+  defaultView: ViewId;
+  demo: boolean;
+  widgets: {
+    weather: boolean;
+    calendar: boolean;
+    todos: boolean;
+    controls: boolean;
+    homeInfo: boolean;
+    cameras: boolean;
+  };
+  weather: { entity_id: string; forecast: string } | null;
+  calendars: Array<LabeledEntity & { color: string }>;
+  calendarDays: number;
+  todos: Array<LabeledEntity & { person: string | null }>;
+  scenes: LabeledEntity[];
+  /** Helper entity ids (null = not configured). */
+  helpers: Record<HelperKey, string | null>;
+  /** Options of the active_view input_select, e.g. Home, Calendar, ... */
+  activeViewOptions: string[];
+  covers: LabeledEntity[];
+  locks: LabeledEntity[];
+  obstruction_sensors: LabeledEntity[];
+  cameras: Array<{ id: string; entity_id: string; label: string; refreshSeconds: number }>;
+  lights: LabeledEntity[];
+  fans: LabeledEntity[];
+  media_players: LabeledEntity[];
+  climate: LabeledEntity[];
+  telemetry_sensors: LabeledEntity[];
+  safety_sensors: LabeledEntity[];
+  persons: LabeledEntity[];
+  homeInfo: LabeledEntity[];
+}
+
+export type ViewId = 'home' | 'calendar' | 'chores' | 'cameras' | 'controls' | 'floorplan';
+
+export interface WeatherData {
+  demo: boolean;
+  entity_id: string;
+  available: boolean;
+  condition: string;
+  temperature: number | null;
+  temperatureUnit: string;
+  humidity: number | null;
+  windSpeed: number | null;
+  windSpeedUnit: string | null;
+  forecast: Array<{
+    datetime: string;
+    condition: string;
+    temperature: number | null;
+    templow: number | null;
+    precipitationProbability: number | null;
+  }>;
+  updatedAt: string;
+}
+
+export interface CalendarEvent {
+  id: string;
+  calendar: string;
+  label: string;
+  color: string;
+  summary: string;
+  start: string;
+  end: string;
+  allDay: boolean;
+  location: string | null;
+}
+
+export interface CalendarData {
+  demo: boolean;
+  start: string;
+  end: string;
+  events: CalendarEvent[];
+  errors: string[];
+}
+
+export type TodoStatus = 'needs_action' | 'completed';
+
+export interface TodoItem {
+  uid: string;
+  summary: string;
+  status: TodoStatus;
+  due: string | null;
+}
+
+export interface TodoList {
+  entity_id: string;
+  label: string;
+  person: string | null;
+  items: TodoItem[];
+  error: string | null;
+}
+
+export interface TodosData {
+  demo: boolean;
+  lists: TodoList[];
+}
+
+/** Formatted status tile (locks, covers, sensors, homeInfo). */
+export interface HomeInfoItem {
+  entity_id: string;
+  label: string;
+  domain: string;
+  state: string;
+  display: string;
+  attention: boolean;
+}
+
+export interface PersonInfo {
+  entity_id: string;
+  label: string;
+  state: string;
+  home: boolean;
+  display: string;
+}
+
+/** Helper values; null = unset / empty / unknown / not configured. */
+export interface HelperValues {
+  dinner_tonight: string | null;
+  family_note: string | null;
+  night_dim: boolean | null;
+  kiosk_screensaver: boolean | null;
+  active_view: string | null;
+}
+
+export interface HelpersData {
+  demo: boolean;
+  entities: Record<HelperKey, string | null>;
+  helpers: HelperValues;
+}
+
+export interface HomeInfoData {
+  demo: boolean;
+  items: HomeInfoItem[];
+  garage: { covers: HomeInfoItem[]; obstruction_sensors: HomeInfoItem[] };
+  locks: HomeInfoItem[];
+  telemetry_sensors: HomeInfoItem[];
+  safety_sensors: HomeInfoItem[];
+  persons: PersonInfo[];
+  helpers: HelperValues;
+  cameras: Array<{ id: string; label: string; refreshSeconds: number }>;
+}
+
+export interface ClimateInfo {
+  entity_id: string;
+  label: string;
+  mode: string;
+  modes: string[];
+  action: string | null;
+  current: number | null;
+  target: number | null;
+  targetLow: number | null;
+  targetHigh: number | null;
+  step: number;
+  unit: string;
+}
+
+export interface ControlsData {
+  demo: boolean;
+  scenes: Array<{ entity_id: string; label: string; available: boolean }>;
+  lights: Array<{ entity_id: string; label: string; state: string; on: boolean; brightnessPct: number | null }>;
+  fans: Array<{ entity_id: string; label: string; state: string; on: boolean; percentage: number | null }>;
+  media_players: Array<{
+    entity_id: string;
+    label: string;
+    state: string;
+    playing: boolean;
+    title: string | null;
+    artist: string | null;
+    volume: number | null;
+    muted: boolean;
+  }>;
+  climate: ClimateInfo[];
+  covers: HomeInfoItem[];
+  locks: HomeInfoItem[];
+  obstruction_sensors: HomeInfoItem[];
+}
+
+export interface HaState {
+  entity_id: string;
+  state: string;
+  attributes: Record<string, unknown>;
+}
+
+export type LiveMessage =
+  | { type: 'snapshot'; demo: boolean; haConnected: boolean; states: Record<string, HaState> }
+  | { type: 'state'; entityId: string; state: HaState | null }
+  | { type: 'pong' };

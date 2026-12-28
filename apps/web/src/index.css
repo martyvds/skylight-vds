@@ -1,0 +1,116 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * Chrome/WebView 95 rules: see docs/architecture.md (enforced by
+ * test/chrome95-guard.test.ts). Always pair the standard and -webkit-
+ * prefixed backdrop blur properties.
+ */
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+html {
+  background-color: #070a14;
+  color: #e7ecff;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-font-smoothing: antialiased;
+  /*
+   * Static ambient mesh. Painted once; no animation (Mali-G52 budget).
+   * Fixed attachment is avoided: it forces repaints while scrolling cards.
+   */
+  background-color: #070a14;
+  background-image:
+    radial-gradient(ellipse 60% 55% at 12% 10%, rgba(76, 96, 214, 0.32) 0%, rgba(76, 96, 214, 0) 70%),
+    radial-gradient(ellipse 50% 50% at 88% 18%, rgba(150, 82, 200, 0.24) 0%, rgba(150, 82, 200, 0) 70%),
+    radial-gradient(ellipse 55% 60% at 75% 95%, rgba(40, 160, 170, 0.22) 0%, rgba(40, 160, 170, 0) 70%),
+    radial-gradient(ellipse 45% 45% at 18% 90%, rgba(220, 120, 90, 0.14) 0%, rgba(220, 120, 90, 0) 70%),
+    linear-gradient(180deg, #0a0f1f 0%, #070a14 100%);
+}
+
+@layer components {
+  /* Frosted glass card. Tailwind v3 compiles @layer away; nothing reaches the browser. */
+  .glass {
+    position: relative;
+    background-color: rgba(22, 30, 58, 0.42);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 22px;
+    box-shadow:
+      inset 0 1px 0 0 rgba(255, 255, 255, 0.12),
+      0 10px 30px -12px rgba(0, 0, 0, 0.6);
+    -webkit-backdrop-filter: blur(10px) saturate(130%);
+    backdrop-filter: blur(10px) saturate(130%);
+  }
+
+  /* Lighter-weight glass for nested chips/buttons: no blur. */
+  .glass-chip {
+    background-color: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 14px;
+  }
+
+  .touch {
+    min-height: 48px;
+    min-width: 48px;
+  }
+
+  .scroll-y {
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+  }
+  .scroll-y::-webkit-scrollbar {
+    display: none;
+  }
+
+  .scroll-x {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+  }
+  .scroll-x::-webkit-scrollbar {
+    display: none;
+  }
+
+  .card-title {
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: rgba(200, 212, 255, 0.62);
+  }
+
+  .pressable {
+    transition:
+      transform 120ms ease-out,
+      background-color 150ms ease-out;
+  }
+  .pressable:active {
+    transform: scale(0.97);
+  }
+}
+
+/* perfMode: no backdrop blur anywhere; compensate with a more opaque fill. */
+.perf .glass {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background-color: rgba(20, 27, 52, 0.86);
+}
+.perf .pressable {
+  transition: none;
+}

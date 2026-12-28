@@ -1,0 +1,225 @@
+/**
+ * Built-in client-side demo data. Used only when the BFF is unreachable AND
+ * nothing is cached yet (e.g. a static preview), so the UI never renders
+ * empty. Normal demo mode is served by the BFF itself ("demo": true).
+ * Generic names only.
+ */
+import type {
+  CalendarData,
+  ControlsData,
+  HelpersData,
+  HelperValues,
+  HomeInfoData,
+  HomeInfoItem,
+  LabeledEntity,
+  TodosData,
+  UiConfig,
+  WeatherData,
+} from './types';
+
+const CALS = [
+  { entity_id: 'calendar.family', label: 'Family', color: '#7c9cff' },
+  { entity_id: 'calendar.parent_1', label: 'Parent 1', color: '#ff9f7c' },
+  { entity_id: 'calendar.kid_1', label: 'Kid 1', color: '#7cffb2' },
+  { entity_id: 'calendar.kid_2', label: 'Kid 2', color: '#f7d774' },
+];
+
+const e = (entity_id: string, label: string): LabeledEntity => ({ entity_id, label });
+
+const HELPER_IDS = {
+  night_dim: 'input_boolean.skylight_night_dim',
+  kiosk_screensaver: 'input_boolean.skylight_kiosk_screensaver',
+  dinner_tonight: 'input_text.skylight_dinner_tonight',
+  family_note: 'input_text.skylight_family_note',
+  active_view: 'input_select.skylight_active_view',
+};
+
+export function demoConfig(): UiConfig {
+  return {
+    title: 'Family Dashboard',
+    perfMode: false,
+    defaultView: 'home',
+    demo: true,
+    widgets: { weather: true, calendar: true, todos: true, controls: true, homeInfo: true, cameras: true },
+    weather: { entity_id: 'weather.home_nws', forecast: 'daily' },
+    calendars: CALS,
+    calendarDays: 7,
+    todos: [
+      { ...e('todo.kid_1_daily', 'Kid 1'), person: 'Kid 1' },
+      { ...e('todo.kid_2_daily', 'Kid 2'), person: 'Kid 2' },
+      { ...e('todo.groceries', 'Groceries'), person: null },
+    ],
+    scenes: [
+      e('scene.good_morning', 'Good Morning'),
+      e('scene.dinner_time', 'Dinner Time'),
+      e('scene.movie_night', 'Movie Night'),
+      e('scene.goodnight', 'Goodnight'),
+      e('scene.away', 'Away'),
+    ],
+    helpers: HELPER_IDS,
+    activeViewOptions: ['Home', 'Calendar', 'Chores', 'Cameras', 'Controls'],
+    covers: [e('cover.garage_door', 'Garage Door')],
+    locks: [e('lock.front_door', 'Front Door')],
+    obstruction_sensors: [e('binary_sensor.garage_door_obstruction', 'Garage Obstruction')],
+    cameras: [{ id: 'front_door', entity_id: 'camera.front_door', label: 'Front Door', refreshSeconds: 10 }],
+    lights: [e('light.living_room', 'Living Room')],
+    fans: [e('fan.bedroom', 'Bedroom Fan')],
+    media_players: [e('media_player.living_room', 'Living Room Speaker')],
+    climate: [e('climate.main_floor', 'Main Floor')],
+    telemetry_sensors: [e('sensor.outdoor_temperature', 'Outside')],
+    safety_sensors: [e('binary_sensor.smoke_detector', 'Smoke')],
+    persons: [e('person.parent_1', 'Parent 1'), e('person.kid_1', 'Kid 1')],
+    homeInfo: [],
+  };
+}
+
+const DEMO_HELPERS: HelperValues = {
+  dinner_tonight: 'Tacos & salad',
+  family_note: 'Library books due Friday',
+  night_dim: false,
+  kiosk_screensaver: false,
+  active_view: null,
+};
+
+export function demoHelpers(): HelpersData {
+  return { demo: true, entities: HELPER_IDS, helpers: DEMO_HELPERS };
+}
+
+const tile = (entity_id: string, label: string, state: string, display: string, attention = false): HomeInfoItem => ({
+  entity_id,
+  label,
+  domain: entity_id.split('.')[0]!,
+  state,
+  display,
+  attention,
+});
+
+function dayAt(offset: number, hour: number): Date {
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  d.setDate(d.getDate() + offset);
+  d.setMinutes(Math.round(hour * 60));
+  return d;
+}
+
+export function demoWeather(): WeatherData {
+  const conds = ['sunny', 'partlycloudy', 'cloudy', 'rainy', 'partlycloudy'];
+  return {
+    demo: true,
+    entity_id: 'weather.home_nws',
+    available: true,
+    condition: 'partlycloudy',
+    temperature: 68,
+    temperatureUnit: '°F',
+    humidity: 52,
+    windSpeed: 7,
+    windSpeedUnit: 'mph',
+    forecast: conds.map((condition, i) => ({
+      datetime: dayAt(i, 12).toISOString(),
+      condition,
+      temperature: 70 + i,
+      templow: 52 + i,
+      precipitationProbability: [5, 10, 30, 80, 20][i]!,
+    })),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function demoCalendar(): CalendarData {
+  const ev = (cal: number, day: number, hour: number, summary: string) => ({
+    id: `${CALS[cal]!.entity_id}:${day}:${hour}`,
+    calendar: CALS[cal]!.entity_id,
+    label: CALS[cal]!.label,
+    color: CALS[cal]!.color,
+    summary,
+    start: dayAt(day, hour).toISOString(),
+    end: dayAt(day, hour + 1).toISOString(),
+    allDay: false,
+    location: null,
+  });
+  return {
+    demo: true,
+    start: dayAt(0, 0).toISOString(),
+    end: dayAt(7, 0).toISOString(),
+    events: [
+      ev(1, 0, 9, 'Team standup'),
+      ev(2, 0, 16, 'Soccer practice'),
+      ev(0, 0, 18, 'Family dinner'),
+      ev(3, 1, 16, 'Swim class'),
+      ev(2, 2, 15.5, 'Piano lesson'),
+      ev(0, 5, 10, 'Weekend outing'),
+    ],
+    errors: [],
+  };
+}
+
+export function demoTodos(): TodosData {
+  const list = (entity_id: string, label: string, items: string[], person: string | null = null) => ({
+    entity_id,
+    label,
+    person,
+    error: null,
+    items: items.map((summary, i) => ({
+      uid: `${entity_id}-${i}`,
+      summary,
+      status: i === 0 ? ('completed' as const) : ('needs_action' as const),
+      due: null,
+    })),
+  });
+  return {
+    demo: true,
+    lists: [
+      list('todo.kid_1_daily', 'Kid 1', ['Make bed', 'Brush teeth', 'Pack backpack', 'Read 20 minutes'], 'Kid 1'),
+      list('todo.kid_2_daily', 'Kid 2', ['Make bed', 'Feed the pet', 'Practice piano'], 'Kid 2'),
+      list('todo.groceries', 'Groceries', ['Milk', 'Eggs', 'Bananas', 'Bread']),
+    ],
+  };
+}
+
+export function demoHomeInfo(): HomeInfoData {
+  return {
+    demo: true,
+    items: [],
+    garage: {
+      covers: [tile('cover.garage_door', 'Garage Door', 'closed', 'Closed')],
+      obstruction_sensors: [tile('binary_sensor.garage_door_obstruction', 'Garage Obstruction', 'off', 'Clear')],
+    },
+    locks: [tile('lock.front_door', 'Front Door', 'locked', 'Locked')],
+    telemetry_sensors: [tile('sensor.outdoor_temperature', 'Outside', '64', '64°F')],
+    safety_sensors: [tile('binary_sensor.smoke_detector', 'Smoke', 'off', 'OK')],
+    persons: [
+      { entity_id: 'person.parent_1', label: 'Parent 1', state: 'home', home: true, display: 'Home' },
+      { entity_id: 'person.kid_1', label: 'Kid 1', state: 'not_home', home: false, display: 'Away' },
+    ],
+    helpers: DEMO_HELPERS,
+    cameras: [],
+  };
+}
+
+export function demoControls(): ControlsData {
+  return {
+    demo: true,
+    scenes: [{ entity_id: 'scene.movie_night', label: 'Movie Night', available: true }],
+    lights: [{ entity_id: 'light.living_room', label: 'Living Room', state: 'on', on: true, brightnessPct: 70 }],
+    fans: [{ entity_id: 'fan.bedroom', label: 'Bedroom Fan', state: 'off', on: false, percentage: 0 }],
+    media_players: [],
+    climate: [
+      {
+        entity_id: 'climate.main_floor',
+        label: 'Main Floor',
+        mode: 'heat',
+        modes: ['off', 'heat', 'cool'],
+        action: 'idle',
+        current: 69,
+        target: 70,
+        targetLow: null,
+        targetHigh: null,
+        step: 1,
+        unit: '°F',
+      },
+    ],
+    covers: [tile('cover.garage_door', 'Garage Door', 'closed', 'Closed')],
+    locks: [tile('lock.front_door', 'Front Door', 'locked', 'Locked')],
+    obstruction_sensors: [],
+  };
+}
