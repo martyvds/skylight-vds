@@ -1,0 +1,4 @@
+# Lets this GitHub repository be added as a Home Assistant add-on repository.
+name: Skylight Dashboard add-ons
+url: https://github.com/<owner>/<repo>
+maintainer: Skylight Dashboard contributors
