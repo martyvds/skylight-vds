@@ -346,3 +346,40 @@ describe('ViewSync: missing helper', () => {
     expect(h.state.writes).toEqual([]);
   });
 });
+
+describe('ViewSync: the Photos tab is local-only like 3D', () => {
+  it('starting on Photos keeps it and writes nothing', () => {
+    const h = harness('photos');
+    h.observe('Home');
+    expect(h.state.view).toBe('photos');
+    expect(h.state.writes).toEqual([]);
+  });
+
+  it('tapping Photos writes nothing (the input_select has no Photos option)', () => {
+    const h = harness('home');
+    h.observe('Home');
+    h.tap('photos');
+    expect(h.state.writes).toEqual([]);
+    expect(h.state.view).toBe('photos');
+    h.observe('Home'); // stale poll of the old value: not a change
+    expect(h.state.view).toBe('photos');
+  });
+
+  it('an external helper change still switches away from Photos', () => {
+    const h = harness('home');
+    h.observe('Home');
+    h.tap('photos');
+    h.observe('Calendar');
+    expect(h.state.view).toBe('calendar');
+  });
+
+  it('Photos tapped while the helper is unavailable stays local when it returns', () => {
+    const h = harness('home');
+    h.observe('Home');
+    h.observe(null);
+    h.tap('photos');
+    h.observe('Home');
+    expect(h.state.view).toBe('photos');
+    expect(h.state.writes).toEqual([]);
+  });
+});

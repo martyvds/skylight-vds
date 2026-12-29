@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Header } from './components/Header';
-import { NightDimOverlay, Screensaver } from './components/Overlays';
+import { NightDimOverlay } from './components/Overlays';
+import { ScreensaverProvider } from './components/Screensaver';
 import { TabRail } from './components/TabRail';
 import { CalendarFilterProvider } from './lib/calendarFilter';
 import { demoConfig } from './lib/demo';
@@ -49,7 +50,9 @@ export function App() {
   return (
     <HelpersProvider config={config}>
       <CalendarFilterProvider>
-        <Shell config={config} perf={perf} />
+        <ScreensaverProvider config={config}>
+          <Shell config={config} perf={perf} />
+        </ScreensaverProvider>
       </CalendarFilterProvider>
     </HelpersProvider>
   );
@@ -113,7 +116,6 @@ function Shell({ config, perf }: { config: UiConfig; perf: boolean }) {
         </main>
       </div>
       <NightDimOverlay on={dim} />
-      <Screensaver />
     </div>
   );
 }

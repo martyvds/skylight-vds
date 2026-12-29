@@ -66,6 +66,22 @@ describe('ha-addon/config.yaml', () => {
     expect(Object.keys(addon.schema.helpers).sort()).toEqual([...HELPERS].sort());
   });
 
+  it('ships the screensaver options with photos off (no album link)', () => {
+    expect(addon.options).toMatchObject({
+      screensaver_album_url: '',
+      screensaver_idle_minutes: 5,
+      screensaver_interval_seconds: 15,
+      screensaver_quiet_start: '22:00',
+      screensaver_quiet_end: '06:00',
+      screensaver_quiet_mode: 'clock',
+    });
+    expect(addon.schema.screensaver_album_url).toBe('str?');
+    expect(addon.schema.screensaver_quiet_mode).toBe('list(clock|dim|off)');
+    expect(addon.schema.defaultView).toContain('photos');
+    expect(normalizeConfig(addon.options).screensaver.album).toBeNull();
+    expect(normalizeConfig(example).screensaver.album).toBeNull();
+  });
+
   it('declares entity_id in every list item schema', () => {
     for (const [k, v] of Object.entries(addon.schema)) {
       if (k === 'calendars_exclude') continue; // a plain list of entity ids
@@ -74,10 +90,10 @@ describe('ha-addon/config.yaml', () => {
     expect(addon.schema.calendars_exclude).toEqual(['str']);
   });
 
-  it('is version 0.1.5 with matching changelog entries and package versions', () => {
-    expect(addon.version).toBe('0.1.5');
+  it('is version 0.1.6 with matching changelog entries and package versions', () => {
+    expect(addon.version).toBe('0.1.6');
     for (const f of ['ha-addon/CHANGELOG.md', 'CHANGELOG.md']) {
-      expect(fs.readFileSync(path.join(ROOT, f), 'utf8'), f).toMatch(/^## 0\.1\.5/m);
+      expect(fs.readFileSync(path.join(ROOT, f), 'utf8'), f).toMatch(/^## 0\.1\.6/m);
     }
     for (const f of ['package.json', 'apps/server/package.json', 'apps/web/package.json']) {
       expect(JSON.parse(fs.readFileSync(path.join(ROOT, f), 'utf8')).version, f).toBe(addon.version);

@@ -65,7 +65,7 @@ so it starts on boot.
 
 - Add-on direct port: `http://homeassistant.local:8099/`
 - Standalone Docker: `http://<server-hostname>:8099/`
-- Optional flags: `?perf=1` (disable blur if scrolling stutters), `?view=home` (or `calendar`, `chores`, `cameras`, `controls`, `floorplan`)
+- Optional flags: `?perf=1` (disable blur if scrolling stutters), `?view=home` (or `calendar`, `chores`, `cameras`, `photos`, `controls`, `floorplan`)
 
 Prefer a hostname over a hard-coded IP. If mDNS (`.local`) doesn't resolve on
 the tablet, give the server a DHCP reservation and a local DNS name on your router.
@@ -106,6 +106,13 @@ List what's installed: `adb shell pm list packages | grep -i skylight`.
   scheduler. The panel is bright at 100%.
 - **Developer option "Stay awake"** keeps the screen on only while charging.
   The Skylight is always on power, so this is a simple fallback.
+- **Turn off the kiosk app's own screensaver.** The dashboard has its own
+  photo / clock screensaver (`screensaver_*` options). FreeKiosk's
+  screensaver (and Fully Kiosk's *Screensaver* / *Dim screen* timers) would
+  cover it, and the tap that wakes the kiosk app's screensaver isn't seen by
+  the dashboard. In FreeKiosk, disable its screensaver / inactivity timeout
+  in the settings; in Fully Kiosk, set *Screensaver timer* to 0. Use the
+  kiosk app only for keeping the screen on and the night sleep schedule.
 
 ## 6. Time zone and clock
 

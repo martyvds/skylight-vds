@@ -22,9 +22,10 @@ the server runs in **demo mode**.
 
 - `apps/server/src/`: `config.ts` (YAML/options.json + env → RuntimeConfig),
   `ha/client.ts` (real HA REST+WS), `ha/demo.ts` (demo data), `app.ts`
-  (Express routes), `ws.ts` (`/ws` live proxy), `index.ts` (boot).
+  (Express routes), `ws.ts` (`/ws` live proxy), `index.ts` (boot),
+  `screensaver/` (iCloud shared album fetch, pure-JS resize, LRU caches).
 - `apps/web/src/`: `views/` (tab registry: Home=DashboardView, Calendar,
-  Chores, Cameras, Controls, Floorplan), `widgets/`, `lib/` (api, live WS,
+  Chores, Cameras, Photos, Controls, Floorplan), `widgets/`, `lib/` (api, live WS,
   cache, useResource, helpers context), `components/` (TabRail, Header, Overlays).
 - `ha-addon/`: add-on config, Dockerfile (repo-root context), `run.sh`.
 - `kiosk/`, `docs/`: device setup and architecture.

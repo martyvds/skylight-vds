@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { CalendarIcon, CameraIcon, CubeIcon, HomeIcon, ListCheckIcon, SlidersIcon } from '../components/Icons';
+import { CalendarIcon, CameraIcon, CubeIcon, HomeIcon, ListCheckIcon, PhotoIcon, SlidersIcon } from '../components/Icons';
 import type { UiConfig, ViewId } from '../lib/types';
 import { CalendarView } from './CalendarView';
 import { CamerasView } from './CamerasView';
@@ -7,6 +7,7 @@ import { ChoresView } from './ChoresView';
 import { ControlsView } from './ControlsView';
 import { DashboardView } from './DashboardView';
 import { FloorplanView } from './FloorplanView';
+import { PhotosView } from './PhotosView';
 
 export interface ViewProps {
   config: UiConfig;
@@ -27,6 +28,8 @@ export const VIEWS: ViewDef[] = [
   { id: 'calendar', label: 'Calendar', option: 'Calendar', icon: (s) => <CalendarIcon size={s} />, component: CalendarView },
   { id: 'chores', label: 'Chores', option: 'Chores', icon: (s) => <ListCheckIcon size={s} />, component: ChoresView },
   { id: 'cameras', label: 'Cameras', option: 'Cameras', icon: (s) => <CameraIcon size={s} />, component: CamerasView },
+  // Local-only like 3D: the active_view input_select has no Photos option.
+  { id: 'photos', label: 'Photos', option: null, icon: (s) => <PhotoIcon size={s} />, component: PhotosView },
   { id: 'controls', label: 'Controls', option: 'Controls', icon: (s) => <SlidersIcon size={s} />, component: ControlsView },
   { id: 'floorplan', label: '3D', option: null, icon: (s) => <CubeIcon size={s} />, component: FloorplanView },
 ];

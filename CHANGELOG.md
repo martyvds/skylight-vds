@@ -3,6 +3,66 @@
 All notable changes to this project. The Home Assistant add-on changelog
 shown in the HA UI lives in [`ha-addon/CHANGELOG.md`](ha-addon/CHANGELOG.md).
 
+## 0.1.6
+
+- **Photo screensaver from an iCloud shared album.** New options
+  `screensaver_album_url` (empty = no photos), `screensaver_idle_minutes`
+  (default 5, `0` = no idle start), `screensaver_interval_seconds` (15),
+  `screensaver_quiet_start` / `screensaver_quiet_end` (22:00 / 06:00, may
+  wrap midnight) and `screensaver_quiet_mode` (`clock` | `dim` | `off`).
+  An invalid album link only logs a warning and disables photos; invalid
+  quiet times fall back to the defaults with a warning. `SCREENSAVER_ALBUM_URL`
+  overrides the option (local testing).
+- **Album fetch** (`apps/server/src/screensaver/icloud.ts`): classic
+  `www.icloud.com/sharedalbum/#<token>` links use the shared-streams web API
+  (partition derived from the token, HTTP 330 + `X-Apple-MMe-Host`
+  redirects, `webasseturls` in batches of 25); newer
+  `photos.icloud.com/shared/album/<token>` links are CloudKit public shares
+  (`records/resolve` → `anonymousPublicAccess`, then paged `records/query`
+  of `CPLAssetAndMasterByAssetDateWithoutHiddenOrDeleted` on the share's
+  zone). The API matching the link is tried first, then the other. Videos are
+  skipped; edited photos use their rendered derivatives. The derivative
+  closest to the target from above is used (1280 px full, 320 px thumbs).
+  The list refreshes every 30 min, keeps the last good list on failure and
+  refetches early when an Apple asset URL has expired. Logs carry counts
+  only, never URLs or tokens.
+- **Image proxy** `GET /api/screensaver/photo/:id?size=thumb|blur` with
+  opaque ids (sha256 of token + asset key). Pure-JS resizing (`jpeg-js` +
+  an area-average resampler, EXIF orientation applied), no native modules:
+  full <= 1280 px, thumb ~320 px, blur = a 48 px box-blurred copy used as the
+  letterbox fill. PNG/WebP/GIF pass through, HEIC/unknown → 415. Bounded
+  caches: memory LRU (300 entries / 48 MB) and disk LRU (4000 files /
+  400 MB) in `/data/screensaver-cache` in the add-on, else the OS temp dir
+  (`SCREENSAVER_CACHE_DIR` overrides).
+- `GET /api/screensaver`: `{ enabled, idleMinutes, intervalSeconds,
+  interval, quiet { start, end, mode }, source (album | demo | none),
+  photos [{ id, w, h }], updatedAt, error }`; no Apple URLs. Unreachable
+  album → `enabled: true`, `photos: []`, `error: "unreachable"`.
+  `GET /api/config` gains `screensaver` (same settings, no URL).
+- Demo mode without an album serves 12 generated landscape gradients
+  (landscape, portrait and square) so the screensaver and Photos tab can be
+  demoed without real photos.
+- **Frontend.** `components/Screensaver.tsx` replaces the helper-only clock
+  overlay: shows after the idle timeout (needs a photo source), when
+  `kiosk_screensaver` turns on, or via **Play slideshow**. Shuffled
+  crossfade, only the next photo preloaded, old slides unmounted; contain
+  over the blurred fill; corner clock + weather that drifts every minute
+  and switches corner every hour. Quiet hours: `clock` = dimmed clock only,
+  `dim` = dimmed photos, `off` = normal. No photos → clock screensaver. The
+  dismissing tap is swallowed on `window` in the capture phase
+  (pointerdown/touchstart/mousedown + the trailing pointerup/touchend/
+  mouseup/click) so it never reaches the control underneath. Helper off →
+  hides it and restarts the idle countdown. Pure logic in `lib/screensaver.ts`.
+- **Photos tab** (after Cameras, local-only like 3D: `option: null`, never
+  written to `active_view`): 6-column thumbnail grid, lazy-loaded through one
+  IntersectionObserver (tiles drop their `<img>` again when scrolled far
+  away), full-screen viewer with swipe, arrow buttons, close, Escape/arrow
+  keys and the same letterbox (`lib/photos.ts`, `components/PhotoViewer.tsx`),
+  friendly empty states. Browsing counts as activity.
+- `defaultView` accepts `photos`. The rail fits 7 tabs + Dim at 1280×720
+  without changes.
+- Kiosk docs: keep the kiosk app's own screensaver off.
+
 ## 0.1.5
 
 - **Presence in the title bar.** New `components/Presence.tsx` in `Header`,

@@ -3,6 +3,19 @@
 @tailwind utilities;
 
 /*
+ * Screensaver typeface: Fraunces (SIL OFL 1.1), instanced SOFT 100 / WONK 0,
+ * self-hosted (kiosk may be offline). Vite bundles it with a relative URL,
+ * so it loads under the HA ingress prefix. See src/assets/fonts/README.md.
+ */
+@font-face {
+  font-family: 'Fraunces Soft';
+  src: url('./assets/fonts/fraunces-soft.woff2') format('woff2');
+  font-weight: 300 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+/*
  * Chrome/WebView 95 rules: see docs/architecture.md (enforced by
  * test/chrome95-guard.test.ts). Always pair the standard and -webkit-
  * prefixed backdrop blur properties.
@@ -143,4 +156,43 @@ body {
 }
 .perf .pressable {
   transition: none;
+}
+
+/*
+ * Screensaver / photo viewer. The letterbox fill is a tiny server-blurred
+ * copy of the photo (?size=blur) stretched to cover, so no CSS filter runs on
+ * the GPU. The crossfade is an opacity transition (compositor only); perf
+ * mode swaps instantly.
+ */
+.ss-fade {
+  transition: opacity 1400ms ease-in-out;
+}
+.perf .ss-fade {
+  transition: none;
+}
+.ss-fill {
+  position: absolute;
+  top: -4%;
+  left: -4%;
+  width: 108%;
+  height: 108%;
+  /* Preflight caps img at max-width: 100%. */
+  max-width: none;
+  object-fit: cover;
+}
+
+/* Screensaver clock overlay: rounded serif, white, soft shadow, no panel. */
+.ss-type {
+  font-family: 'Fraunces Soft', Georgia, 'Times New Roman', serif;
+  font-optical-sizing: auto;
+  font-variant-numeric: lining-nums;
+  color: #fff;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+  -webkit-font-smoothing: antialiased;
+}
+.ss-type svg {
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.45));
+}
+.perf .ss-type svg {
+  filter: none;
 }
