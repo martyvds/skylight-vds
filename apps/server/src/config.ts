@@ -2,13 +2,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { z } from 'zod';
+import { validateAlbumUrl, type AlbumRef } from './screensaver/album.js';
 
 /* ------------------------------------------------------------------ */
 /* Schema (the "HA entity contract", see docs/architecture.md)          */
 /* ------------------------------------------------------------------ */
 
-/** Dashboard views (tabs). `floorplan` is the v2 stub and is local-only. */
-export const VIEW_IDS = ['home', 'calendar', 'chores', 'cameras', 'controls', 'floorplan'] as const;
+/** Dashboard views (tabs). `photos` and `floorplan` are local-only (no active_view option). */
+export const VIEW_IDS = ['home', 'calendar', 'chores', 'cameras', 'photos', 'controls', 'floorplan'] as const;
 export type ViewId = (typeof VIEW_IDS)[number];
 
 /** Options of the `active_view` input_select helper, in order. */
@@ -16,6 +17,28 @@ export const ACTIVE_VIEW_OPTIONS = ['Home', 'Calendar', 'Chores', 'Cameras', 'Co
 
 /** Default for `calendar_idle_reset_minutes`. */
 export const DEFAULT_CALENDAR_IDLE_RESET_MINUTES = 5;
+
+/** Screensaver defaults (add-on options screensaver_*). */
+export const SCREENSAVER_DEFAULTS = {
+  idleMinutes: 5,
+  intervalSeconds: 15,
+  quietStart: '22:00',
+  quietEnd: '06:00',
+  quietMode: 'clock',
+} as const;
+export const QUIET_MODES = ['clock', 'dim', 'off'] as const;
+export type QuietMode = (typeof QUIET_MODES)[number];
+
+/** "7:05" / "07:05" → "07:05"; null when not a valid 24 h time. */
+export function normalizeHm(v: unknown): string | null {
+  if (typeof v !== 'string') return null;
+  const m = /^(\d{1,2}):(\d{2})$/.exec(v.trim());
+  if (!m) return null;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (h > 23 || min > 59) return null;
+  return `${String(h).padStart(2, '0')}:${m[2]}`;
+}
 
 const ENTITY_RE = /^[a-z_]+\.[a-z0-9_]+$/;
 
@@ -172,6 +195,24 @@ const rawSchema = z.object({
   todos: list(todoItem),
   scenes: list(plainItem(['scene'])),
   helpers: helpersSchema,
+  /**
+   * Photo screensaver. The album URL is validated in normalizeConfig (an
+   * invalid one only warns and disables photos); it never reaches the browser.
+   */
+  screensaver_album_url: z.preprocess(blank, z.string().optional()),
+  /** Minutes without input before the screensaver starts (0 = never on idle). */
+  screensaver_idle_minutes: z.preprocess(
+    (v) => (v === null || v === '' ? undefined : v),
+    z.number().int().min(0).max(1440).default(SCREENSAVER_DEFAULTS.idleMinutes),
+  ),
+  screensaver_interval_seconds: z.preprocess(
+    (v) => (v === null || v === '' ? undefined : v),
+    z.number().int().min(5).max(3600).default(SCREENSAVER_DEFAULTS.intervalSeconds),
+  ),
+  /** "HH:MM"; invalid values fall back to the default with a warning. */
+  screensaver_quiet_start: z.preprocess(blank, z.unknown().optional()),
+  screensaver_quiet_end: z.preprocess(blank, z.unknown().optional()),
+  screensaver_quiet_mode: z.preprocess(blank, z.enum(QUIET_MODES).default(SCREENSAVER_DEFAULTS.quietMode)),
   // garage & locks
   covers: list(plainItem(['cover'])),
   locks: list(plainItem(['lock'])),
@@ -227,6 +268,18 @@ export interface CameraEntity extends LabeledEntity {
   refreshSeconds: number;
 }
 
+export interface ScreensaverConfig {
+  /** Parsed album link (server-only: holds the share token). null = no photos from iCloud. */
+  album: AlbumRef | null;
+  idleMinutes: number;
+  intervalSeconds: number;
+  quietStart: string;
+  quietEnd: string;
+  quietMode: QuietMode;
+  /** Config problems to log at boot (never contain the URL). */
+  warnings: string[];
+}
+
 export type HelperKey = 'night_dim' | 'kiosk_screensaver' | 'dinner_tonight' | 'family_note' | 'active_view';
 export type HelpersConfig = Record<HelperKey, string | null>;
 export const HELPER_KEYS: readonly HelperKey[] = [
@@ -266,6 +319,7 @@ export interface DashboardConfig {
   safety_sensors: LabeledEntity[];
   persons: PersonEntity[];
   homeInfo: LabeledEntity[];
+  screensaver: ScreensaverConfig;
 }
 
 export type HaMode = 'supervisor' | 'standalone' | 'demo';
@@ -439,6 +493,25 @@ export function normalizeConfig(raw: unknown): DashboardConfig {
     active_view: h.active_view ?? null,
   };
 
+  const warnings: string[] = [];
+  const album = validateAlbumUrl(c.screensaver_album_url);
+  if (album.warning) warnings.push(album.warning);
+  const hm = (v: unknown, key: string, def: string) => {
+    if (v === undefined) return def;
+    const t = normalizeHm(v);
+    if (t === null) warnings.push(`${key} must be HH:MM (24 h); using ${def}`);
+    return t ?? def;
+  };
+  const screensaver: ScreensaverConfig = {
+    album: album.ref,
+    idleMinutes: c.screensaver_idle_minutes,
+    intervalSeconds: c.screensaver_interval_seconds,
+    quietStart: hm(c.screensaver_quiet_start, 'screensaver_quiet_start', SCREENSAVER_DEFAULTS.quietStart),
+    quietEnd: hm(c.screensaver_quiet_end, 'screensaver_quiet_end', SCREENSAVER_DEFAULTS.quietEnd),
+    quietMode: c.screensaver_quiet_mode,
+    warnings,
+  };
+
   return {
     title: c.title,
     perfMode: c.perfMode,
@@ -468,6 +541,7 @@ export function normalizeConfig(raw: unknown): DashboardConfig {
     safety_sensors: merge(c.safety_sensors),
     persons: persons(c.persons),
     homeInfo: merge(c.homeInfo),
+    screensaver,
   };
 }
 
@@ -550,6 +624,13 @@ export const DEMO_DASHBOARD_RAW = {
     { entity_id: 'person.kid_2', label: 'Kid 2' },
   ],
   homeInfo: [],
+  // Demo mode serves generated placeholder photos when no album is set.
+  screensaver_album_url: '',
+  screensaver_idle_minutes: 5,
+  screensaver_interval_seconds: 15,
+  screensaver_quiet_start: '22:00',
+  screensaver_quiet_end: '06:00',
+  screensaver_quiet_mode: 'clock',
 };
 
 /* ------------------------------------------------------------------ */
@@ -645,6 +726,12 @@ export function loadConfig(opts: LoadOptions = {}): RuntimeConfig {
   if (env.DASHBOARD_TITLE) dashboard.title = env.DASHBOARD_TITLE;
   const locksOverride = truthy(env.LOCKS_CONTROLS);
   if (locksOverride !== undefined) dashboard.locks_controls = locksOverride;
+  // Local testing without putting a private album link in a config file.
+  if (env.SCREENSAVER_ALBUM_URL !== undefined && env.SCREENSAVER_ALBUM_URL.trim() !== '') {
+    const album = validateAlbumUrl(env.SCREENSAVER_ALBUM_URL);
+    dashboard.screensaver.album = album.ref;
+    if (album.warning) dashboard.screensaver.warnings.push(album.warning.replace('screensaver_album_url', 'SCREENSAVER_ALBUM_URL'));
+  }
 
   const port = Number(env.PORT ?? 8099);
   if (!Number.isInteger(port) || port <= 0 || port > 65535) {
@@ -741,6 +828,21 @@ export function publicConfig(rc: RuntimeConfig, calendars: CalendarEntity[] = rc
     safety_sensors: d.safety_sensors,
     persons: d.persons.map((p) => ({ entity_id: p.entity_id, label: p.label })),
     homeInfo: d.homeInfo,
+    screensaver: publicScreensaver(rc),
+  };
+}
+
+/**
+ * UI-safe screensaver settings (no album URL or token). `enabled` = a photo
+ * source exists (an album, or generated demo photos in demo mode).
+ */
+export function publicScreensaver(rc: RuntimeConfig) {
+  const s = rc.dashboard.screensaver;
+  return {
+    enabled: s.album !== null || rc.demo,
+    idleMinutes: s.idleMinutes,
+    intervalSeconds: s.intervalSeconds,
+    quiet: { start: s.quietStart, end: s.quietEnd, mode: s.quietMode },
   };
 }
 

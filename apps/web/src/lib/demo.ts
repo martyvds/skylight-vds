@@ -9,6 +9,8 @@ import type {
   CalendarData,
   ControlsData,
   HelpersData,
+  ScreensaverData,
+  ScreensaverSettings,
   HelperValues,
   HomeInfoData,
   HomeInfoItem,
@@ -49,6 +51,8 @@ export function demoConfig(): UiConfig {
     calendarsAuto: false,
     calendarDays: 7,
     calendarIdleResetMinutes: 5,
+    // No BFF = no photos: the screensaver falls back to the clock.
+    screensaver: DEMO_SCREENSAVER_SETTINGS,
     todos: [
       { ...e('todo.kid_1_daily', 'Kid 1'), person: 'Kid 1' },
       { ...e('todo.kid_2_daily', 'Kid 2'), person: 'Kid 2' },
@@ -86,6 +90,26 @@ const DEMO_HELPERS: HelperValues = {
   kiosk_screensaver: false,
   active_view: null,
 };
+
+const DEMO_SCREENSAVER_SETTINGS: ScreensaverSettings = {
+  enabled: false,
+  idleMinutes: 5,
+  intervalSeconds: 15,
+  quiet: { start: '22:00', end: '06:00', mode: 'clock' },
+};
+
+/** Client-side fallback when the BFF is unreachable: no photos. */
+export function demoScreensaver(): ScreensaverData {
+  return {
+    ...DEMO_SCREENSAVER_SETTINGS,
+    demo: true,
+    source: 'none',
+    interval: DEMO_SCREENSAVER_SETTINGS.intervalSeconds,
+    photos: [],
+    updatedAt: null,
+    error: null,
+  };
+}
 
 export function demoHelpers(): HelpersData {
   return { demo: true, entities: HELPER_IDS, helpers: DEMO_HELPERS };

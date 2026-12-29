@@ -1,0 +1,343 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import { startIdleTimer } from '../lib/calendarPrefs';
+import { demoScreensaver } from '../lib/demo';
+import { conditionLabel, round } from '../lib/format';
+import { useHelpers } from '../lib/helpers';
+import {
+  attachTapSwallow,
+  DEFAULT_SCREENSAVER,
+  driftOffset,
+  formatClock12,
+  formatFullDate,
+  idleStartMs,
+  isQuietTime,
+  photoFit,
+  photoUrl,
+  ScreensaverController,
+  screensaverLook,
+  ShuffleOrder,
+  todayHighLow,
+} from '../lib/screensaver';
+import type { ScreensaverData, ScreensaverPhoto, ScreensaverSettings, UiConfig, WeatherData } from '../lib/types';
+import { useResource } from '../lib/useResource';
+import { useNow } from './Header';
+import { WeatherIcon } from './Icons';
+
+interface ScreensaverContextValue {
+  /** GET /api/screensaver (null while loading). Shared with the Photos tab. */
+  data: ScreensaverData | null;
+  settings: ScreensaverSettings;
+  visible: boolean;
+  /** Start the screensaver now ("Play slideshow"). */
+  play: () => void;
+}
+
+const Ctx = createContext<ScreensaverContextValue>({
+  data: null,
+  settings: DEFAULT_SCREENSAVER,
+  visible: false,
+  play: () => undefined,
+});
+
+export function useScreensaver(): ScreensaverContextValue {
+  return useContext(Ctx);
+}
+
+/**
+ * Owns the screensaver: shows it after `screensaver_idle_minutes` without
+ * input (when a photo source exists), when the kiosk_screensaver helper
+ * turns on, or on "Play slideshow". Rules in lib/screensaver.ts
+ * (ScreensaverController). Replaces the old helper-only clock overlay.
+ */
+export function ScreensaverProvider({ config, children }: { config: UiConfig; children: ReactNode }) {
+  const r = useResource<ScreensaverData>('api/screensaver', { intervalMs: 10 * 60_000, fallback: demoScreensaver });
+  const data = r.data;
+  const settings: ScreensaverSettings = data ?? config.screensaver ?? DEFAULT_SCREENSAVER;
+  const { values } = useHelpers();
+
+  const ctrl = useRef<ScreensaverController | null>(null);
+  if (ctrl.current === null) ctrl.current = new ScreensaverController();
+  const c = ctrl.current;
+  const [, bump] = useReducer((x: number) => x + 1, 0);
+  const visibleRef = useRef(false);
+  visibleRef.current = c.visible;
+  const [idleEpoch, setIdleEpoch] = useState(0);
+
+  // HA helper: on → show; off → hide and restart the idle countdown.
+  const helperValue = values.kiosk_screensaver;
+  useEffect(() => {
+    const res = c.helper(helperValue);
+    if (res.changed) {
+      visibleRef.current = c.visible;
+      bump();
+    }
+    if (res.rearmIdle) setIdleEpoch((e) => e + 1);
+  }, [helperValue, c]);
+
+  // Idle start. Any touch/pointer/key input (anywhere, incl. the Photos tab
+  // and its viewer) restarts the countdown; see startIdleTimer.
+  const idleMs = idleStartMs(settings);
+  useEffect(
+    () =>
+      startIdleTimer({
+        timeoutMs: idleMs,
+        onIdle: () => {
+          if (c.idle(true)) {
+            visibleRef.current = true;
+            bump();
+          }
+        },
+      }),
+    [idleMs, idleEpoch, c],
+  );
+
+  // The dismissing tap must not reach the control underneath.
+  useEffect(
+    () =>
+      attachTapSwallow({
+        isActive: () => visibleRef.current,
+        onDismiss: () => {
+          if (c.dismiss()) {
+            visibleRef.current = false;
+            bump();
+          }
+        },
+      }),
+    [c],
+  );
+
+  const play = useCallback(() => {
+    if (c.play()) {
+      visibleRef.current = true;
+      bump();
+    }
+  }, [c]);
+
+  const visible = c.visible;
+  const value = useMemo(() => ({ data, settings, visible, play }), [data, settings, visible, play]);
+  return (
+    <Ctx.Provider value={value}>
+      {children}
+      {visible && <ScreensaverOverlay config={config} settings={settings} photos={data?.photos ?? []} />}
+    </Ctx.Provider>
+  );
+}
+
+function ScreensaverOverlay({
+  config,
+  settings,
+  photos,
+}: {
+  config: UiConfig;
+  settings: ScreensaverSettings;
+  photos: ScreensaverPhoto[];
+}) {
+  const now = useNow(15_000);
+  const quiet = isQuietTime(now, settings.quiet.start, settings.quiet.end);
+  const look = screensaverLook({ quiet, mode: settings.quiet.mode, photoCount: photos.length });
+  return (
+    <div
+      className="fixed inset-0 z-50 cursor-default overflow-hidden bg-black"
+      role="dialog"
+      aria-label="Screensaver. Tap anywhere to dismiss."
+    >
+      {look === 'photos' || look === 'dim-photos' ? (
+        <>
+          <Slideshow photos={photos} intervalMs={Math.max(5, settings.intervalSeconds) * 1000} />
+          {look === 'dim-photos' && <div className="pointer-events-none absolute inset-0 bg-black/60" />}
+          <ClockOverlay config={config} now={now} opacity={look === 'dim-photos' ? 0.6 : 1} />
+        </>
+      ) : (
+        <ClockOverlay config={config} now={now} opacity={look === 'dim-clock' ? 0.4 : 0.7} />
+      )}
+    </div>
+  );
+}
+
+/* ------------------------------ slideshow ------------------------------ */
+
+interface SlideState {
+  /** Up to two slides: the outgoing one (fading out) and the current one. */
+  slides: Array<{ id: string; key: number; shown: boolean }>;
+}
+
+/**
+ * Shuffled crossfade. Only the upcoming photo is preloaded (one Image
+ * object); the outgoing slide unmounts once its fade ends, which drops its
+ * <img> elements so WebView 95 can release the decoded bitmaps.
+ */
+function Slideshow({ photos, intervalMs }: { photos: ScreensaverPhoto[]; intervalMs: number }) {
+  const ids = useMemo(() => photos.map((p) => p.id), [photos]);
+  const byId = useMemo(() => new Map(photos.map((p) => [p.id, p])), [photos]);
+  const order = useRef<ShuffleOrder | null>(null);
+  if (order.current === null) order.current = new ShuffleOrder(ids);
+  const [state, setState] = useState<SlideState>(() => {
+    const first = order.current!.next();
+    return { slides: first ? [{ id: first, key: 0, shown: true }] : [] };
+  });
+  const seq = useRef(1);
+
+  useEffect(() => {
+    order.current!.setIds(ids);
+  }, [ids]);
+
+  const currentId = state.slides.length ? state.slides[state.slides.length - 1]!.id : null;
+
+  useEffect(() => {
+    if (!currentId || ids.length < 2) return;
+    let cancelled = false;
+    let loaded = false;
+    let due = false;
+    const nextId = order.current!.next();
+    if (!nextId || nextId === currentId) return;
+    const pre = new Image();
+    const advance = () => {
+      if (cancelled) return;
+      const key = seq.current++;
+      setState((s) => ({
+        slides: [...s.slides.slice(-1), { id: nextId, key, shown: false }],
+      }));
+    };
+    pre.onload = pre.onerror = () => {
+      loaded = true;
+      if (due) advance();
+    };
+    pre.decoding = 'async';
+    pre.src = photoUrl(nextId);
+    const t = window.setTimeout(() => {
+      due = true;
+      if (loaded) advance();
+    }, intervalMs);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(t);
+      pre.onload = pre.onerror = null;
+    };
+  }, [currentId, ids, intervalMs]);
+
+  // Fade the new slide in (next frame), then drop the old one.
+  const newest = state.slides.length ? state.slides[state.slides.length - 1]! : null;
+  const newestKey = newest ? newest.key : null;
+  useEffect(() => {
+    if (newestKey === null) return;
+    const raf = window.requestAnimationFrame(() =>
+      window.requestAnimationFrame(() =>
+        setState((s) => ({ slides: s.slides.map((x) => ({ ...x, shown: x.key === newestKey })) })),
+      ),
+    );
+    const t = window.setTimeout(() => setState((s) => ({ slides: s.slides.filter((x) => x.key === newestKey) })), 1600);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.clearTimeout(t);
+    };
+  }, [newestKey]);
+
+  return (
+    <>
+      {state.slides.map((s) => {
+        const p = byId.get(s.id);
+        return (
+          <div key={s.key} className="ss-fade absolute inset-0" style={{ opacity: s.shown ? 1 : 0 }}>
+            <LetterboxedPhoto id={s.id} fit={p ? photoFit(p, screenSize()) : 'contain'} />
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+function screenSize(): { w: number; h: number } {
+  return { w: window.innerWidth || 1280, h: window.innerHeight || 720 };
+}
+
+/**
+ * The photo over a blurred, scaled copy of itself. `contain` shows it whole
+ * (portrait / odd ratios; the blur covers the rest of the screen); `cover`
+ * fills edge to edge (screensaver, near-16:9 landscape photos).
+ */
+export function LetterboxedPhoto({
+  id,
+  label,
+  fit = 'contain',
+}: {
+  id: string;
+  label?: string;
+  fit?: 'cover' | 'contain';
+}) {
+  return (
+    <div className="absolute inset-0 overflow-hidden bg-black">
+      <img src={photoUrl(id, 'blur')} alt="" aria-hidden="true" className="ss-fill" draggable={false} />
+      <div className="absolute inset-0 bg-black/35" />
+      <img
+        src={photoUrl(id)}
+        alt={label ?? ''}
+        className={`absolute inset-0 h-full w-full ${fit === 'cover' ? 'object-cover' : 'object-contain'}`}
+        decoding="async"
+        draggable={false}
+      />
+    </div>
+  );
+}
+
+/* ------------------------------ clock overlay ------------------------------ */
+
+function useScreensaverWeather(config: UiConfig): WeatherData | null {
+  const entity = config.weather?.entity_id;
+  const r = useResource<WeatherData>('api/weather', {
+    intervalMs: 15 * 60_000,
+    entities: entity ? [entity] : [],
+    enabled: !!config.weather,
+  });
+  return config.weather && r.data?.available ? r.data : null;
+}
+
+const deg = (n: number | null) => (n === null ? '–' : `${round(n)}°`);
+
+/**
+ * Bottom-left three-line overlay (weather · time · date) in the rounded
+ * serif, white with a soft shadow and no panel. Used over the photos and for
+ * the clock-only screensaver (dimmed). Drifts a few px each minute against
+ * burn-in.
+ */
+function ClockOverlay({ config, now, opacity }: { config: UiConfig; now: Date; opacity: number }) {
+  const w = useScreensaverWeather(config);
+  const d = driftOffset(now.getMinutes(), 6);
+  const hl = w ? todayHighLow(w, now) : null;
+  return (
+    <div
+      className="ss-type pointer-events-none absolute bottom-11 left-11"
+      style={{ transform: `translate(${d.x}px, ${d.y}px)`, opacity }}
+    >
+      {w && (
+        <div
+          className="flex items-center gap-2 text-[20px] leading-none"
+          aria-label={`${conditionLabel(w.condition)}, ${deg(w.temperature)}${
+            hl && (hl.high !== null || hl.low !== null) ? `, high ${deg(hl.high)}, low ${deg(hl.low)}` : ''
+          }`}
+        >
+          <WeatherIcon condition={w.condition} size={26} />
+          <span className="font-medium tabular-nums">{deg(w.temperature)}</span>
+          {hl && (hl.high !== null || hl.low !== null) && (
+            <span className="ml-1 text-[16px] tabular-nums text-white/90">
+              H: {deg(hl.high)}&nbsp;&nbsp;L: {deg(hl.low)}
+            </span>
+          )}
+        </div>
+      )}
+      <div className="mt-2 text-[68px] font-normal leading-[1.05] tracking-tight tabular-nums">
+        {formatClock12(now)}
+      </div>
+      <div className="mt-1 text-[28px] leading-tight">{formatFullDate(now)}</div>
+    </div>
+  );
+}

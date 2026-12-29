@@ -49,6 +49,40 @@ export interface UiConfig {
   safety_sensors: LabeledEntity[];
   persons: LabeledEntity[];
   homeInfo: LabeledEntity[];
+  /** Screensaver settings (publicScreensaver). Optional for older cached payloads. */
+  screensaver?: ScreensaverSettings;
+}
+
+export type QuietMode = 'clock' | 'dim' | 'off';
+
+/** publicScreensaver in apps/server/src/config.ts. Never contains the album URL. */
+export interface ScreensaverSettings {
+  /** A photo source exists (album configured, or demo photos). */
+  enabled: boolean;
+  /** Minutes without input before the screensaver starts (0 = not on idle). */
+  idleMinutes: number;
+  intervalSeconds: number;
+  quiet: { start: string; end: string; mode: QuietMode };
+}
+
+export interface ScreensaverPhoto {
+  /** Opaque id for api/screensaver/photo/:id. */
+  id: string;
+  /** Full image size as served (long edge <= 1280). */
+  w: number;
+  h: number;
+}
+
+/** GET /api/screensaver. */
+export interface ScreensaverData extends ScreensaverSettings {
+  demo: boolean;
+  source: 'album' | 'demo' | 'none';
+  /** Seconds per photo (same as intervalSeconds). */
+  interval: number;
+  photos: ScreensaverPhoto[];
+  updatedAt: string | null;
+  /** 'unreachable' / 'not_found' when the album couldn't be read (the last good list is kept). */
+  error: string | null;
 }
 
 export type CalendarInfo = LabeledEntity & { color: string };
@@ -66,7 +100,7 @@ export interface DailyWeather {
   source: ForecastType;
 }
 
-export type ViewId = 'home' | 'calendar' | 'chores' | 'cameras' | 'controls' | 'floorplan';
+export type ViewId = 'home' | 'calendar' | 'chores' | 'cameras' | 'photos' | 'controls' | 'floorplan';
 
 export interface WeatherData {
   demo: boolean;

@@ -148,6 +148,8 @@ dropped and retried.
 | `GET /api/home-info` | `items` (homeInfo), `garage { covers, obstruction_sensors }`, `locks`, `telemetry_sensors`, `safety_sensors`, `persons`, `helpers`, `cameras` |
 | `GET /api/persons` | header presence: `persons[] { entity_id, label (short name), name, state, home, available, display (Home / Away / zone / Unknown), picture (version token or null) }` |
 | `GET /api/persons/:id/picture` | avatar proxy (configured `person.*` only, by entity id or object id; see Security) |
+| `GET /api/screensaver` | `{ enabled, idleMinutes, intervalSeconds, interval, quiet { start, end, mode }, source, photos [{ id, w, h }], updatedAt, error }`, see [Photo screensaver](#photo-screensaver); never Apple URLs |
+| `GET /api/screensaver/photo/:id` | resized album photo (`?size=thumb` ~320 px, `?size=blur` 48 px fill, default <= 1280 px), opaque ids only |
 | `GET /api/controls` | `scenes`, `lights`, `fans`, `media_players`, `climate`, `covers`, `locks`, `obstruction_sensors` |
 | `POST /api/ha/service` | allowlisted service proxy (see Security) |
 | `WS /ws` | `snapshot` then `state` messages, configured entities only |
@@ -164,12 +166,13 @@ dropped and retried.
   | Calendar | `CalendarView` (toolbar + Day / Week / Month, per-day weather) | `Calendar` |
   | Chores | `ChoresView` (all to-do lists side by side) | `Chores` |
   | Cameras | `CamerasView` (snapshot grid, tap to enlarge) | `Cameras` |
+  | Photos | `PhotosView` (album grid, viewer, Play slideshow; local only) | n/a |
   | Controls | `ControlsView` (scenes, climate, lights, fans, garage, locks, media) | `Controls` |
   | 3D | `FloorplanView` (v2 stub, local only) | n/a |
 
-  Six labeled tabs don't fit beside the clock in a 1280px header, so they live
+  Seven labeled tabs don't fit beside the clock in a 1280px header, so they live
   in an 84px vertical rail (`components/TabRail.tsx`, 64px-tall tabs) with
-  the night-dim toggle at the bottom.
+  the night-dim toggle at the bottom (7 × 64 + gaps + Dim ≈ 620 of 720 px).
 - **Helpers** (`src/lib/helpers.tsx`) load from `/api/helpers` and refetch
   when a helper entity changes on `/ws`:
   - `dinner_tonight` / `family_note` show as header chips, hidden when unset,
@@ -177,8 +180,9 @@ dropped and retried.
   - `night_dim` on → a static 55% black overlay (no filters) and the
     `.night-dim` class on `<html>`. The rail's moon button calls
     `input_boolean.toggle`.
-  - `kiosk_screensaver` on → full-screen dim clock (drifts once a minute
-    against burn-in). A tap dismisses it locally until the helper turns on again.
+  - `kiosk_screensaver` on → the photo screensaver (or its clock face), see
+    [Photo screensaver](#photo-screensaver). A tap dismisses it locally until
+    the helper turns on again; turning the helper off stops it.
   - `active_view` → two-way sync, rules in `src/lib/viewSync.ts` (`ViewSync`):
     - On load the view is `?view=` > remembered (`localStorage`) >
       `defaultView`. Helper values are ignored until `/api/helpers` has been
@@ -189,8 +193,8 @@ dropped and retried.
       While the helper is unknown / unavailable (`active_view: null`, e.g.
       HA still starting) nothing is written and the view is kept.
     - Afterwards the kiosk follows the helper only when its value *changes*.
-    - Tapping a tab switches locally and writes the tab's option (3D is local
-      only). For 5 s after the latest write, values equal to an option we
+    - Tapping a tab switches locally and writes the tab's option (Photos and
+      3D are local only: `option: null`, nothing is written). For 5 s after the latest write, values equal to an option we
       wrote, or to the helper value from before those writes, are treated as
       echoes / stale polls and ignored; any other value is an external change.
     - If the helper later becomes unavailable, taps stay local. When it
@@ -275,7 +279,7 @@ add-on `options` (`/data/options.json`).
 ```yaml
 title: "Family Dashboard"          # header title
 perfMode: false                    # disable backdrop blur
-defaultView: home                  # home | calendar | chores | cameras | controls | floorplan
+defaultView: home                  # home | calendar | chores | cameras | photos | controls | floorplan
                                    # (legacy "dashboard" = home)
 
 weather:                           # exactly one weather.* entity (optional)
@@ -331,6 +335,13 @@ safety_sensors:    [ { entity_id: binary_sensor.smoke_detector, label: Smoke } ]
 persons:           [ { entity_id: person.parent_1, label: Parent 1 } ]   # label optional: first word of friendly_name
 
 homeInfo: []                       # optional extra status tiles, any domain
+
+screensaver_album_url: ""          # https://www.icloud.com/sharedalbum/#<token> or https://photos.icloud.com/shared/album/<token>
+screensaver_idle_minutes: 5        # 0 = no idle start
+screensaver_interval_seconds: 15
+screensaver_quiet_start: "22:00"
+screensaver_quiet_end: "06:00"
+screensaver_quiet_mode: clock      # clock | dim | off
 ```
 
 Notes:
@@ -351,6 +362,132 @@ Notes:
 - `entity_picture` and other attribute URLs are never forwarded to the browser
   (also stripped from `/ws` states). Person avatars go through
   `GET /api/persons/:id/picture`; the browser only gets a version token.
+
+## Photo screensaver
+
+```mermaid
+flowchart LR
+  Apple["iCloud shared album<br/>(public link)"] -- "list every 30 min" --> Svc["ScreensaverService<br/>(apps/server/src/screensaver)"]
+  Svc -- "download on demand" --> Apple
+  Svc --> Cache["LRU caches<br/>memory + /data/screensaver-cache"]
+  UI["Tablet"] -- "GET /api/screensaver<br/>(ids + sizes only)" --> Svc
+  UI -- "GET /api/screensaver/photo/:id?size=" --> Cache
+```
+
+### Options
+
+| Option | Default | Notes |
+|---|---|---|
+| `screensaver_album_url` | `""` | Public iCloud shared album link. Empty = no photos. Invalid → warning in the log, photos off (never a crash). Server-only: never in `/api/config`, `/api/screensaver` or logs. `SCREENSAVER_ALBUM_URL` env overrides it. |
+| `screensaver_idle_minutes` | `5` | Idle start. `0` = only via the helper or **Play slideshow**. Idle start also needs a photo source (`enabled`). |
+| `screensaver_interval_seconds` | `15` | 5–3600. |
+| `screensaver_quiet_start` / `_end` | `22:00` / `06:00` | `HH:MM`, local tablet time; a window may wrap midnight; start = end means no quiet hours. Invalid → default + warning. |
+| `screensaver_quiet_mode` | `clock` | `clock` = dimmed clock only, `dim` = photos under a 60% black layer with the clock, `off` = no quiet behavior. |
+
+### Album fetch (`screensaver/icloud.ts`)
+
+Both link formats are parsed by `screensaver/album.ts` (http/https, `www.`
+optional, trailing slashes, query strings, a locale segment or `#/` are
+tolerated). The API that matches the link is tried first; if it fails, the
+other one is tried, so either link works for either kind of album.
+
+- `https://www.icloud.com/sharedalbum/#<token>`: classic Shared Albums
+  ("shared streams"). `POST {"streamCtag":null}` to
+  `https://p<NN>-sharedstreams.icloud.com/<token>/sharedstreams/webstream`,
+  where NN is decoded from the token (base62: 1 char after a leading `A`, else
+  chars 2–3). A wrong partition answers **HTTP 330** with the right host in
+  `X-Apple-MMe-Host` (header or JSON body); the request is retried there (max 3
+  hops, host must be `p<N>-sharedstreams.icloud.com`). Then
+  `POST {"photoGuids":[…]}` to `…/webasseturls` on the same host in batches of
+  25 maps derivative checksums to `https://<url_location><url_path>`.
+- `https://photos.icloud.com/shared/album/<token>`: a CloudKit public share
+  of the Photos container. `POST {"shortGUIDs":[{"value":"<token>"}]}` to
+  `https://ckdatabasews.icloud.com/database/1/com.apple.photos.cloud/production/public/records/resolve?sharing_url_key=<token>`
+  returns the share's `zoneID` and `anonymousPublicAccess` (a short-lived
+  token plus the partition host `https://p<NN>-ckdatabasews.icloud.com`).
+  Then `records/query` on `<partition>/…/production/shared/` with
+  `sharing_url_key` + `publicAccessAuthToken`, record type
+  `CPLAssetAndMasterByAssetDateWithoutHiddenOrDeleted`, paged by
+  `continuationMarker` (200 records per page). Each `CPLAsset` references a
+  `CPLMaster` whose `res<Name>Res` fields (`resJPEGThumb`, `resJPEGMed`, …)
+  carry `downloadURL` (`${f}` replaced by a file name), width, height and
+  file type. Edited photos carry rendered derivatives on the `CPLAsset`;
+  those win.
+- Only JPEG derivatives are used; videos are skipped. Apple's derivatives are
+  already display-oriented. The derivative closest to the target **from
+  above** is picked (the smallest with long edge >= target, else the largest):
+  1280 px for full-screen, 320 px for thumbnails and the blur fill.
+- Image bytes are only fetched from `https://*.icloud-content.com`,
+  `*.icloud.com` or `*.cdn-apple.com`. Requests time out after 20 s.
+- The list refreshes every 30 min. A failed refresh keeps the last good
+  list (`error: "unreachable"` / `"not_found"`). Apple asset URLs expire, so a
+  401/403/404/410 on a download triggers one early list refresh (at most once a
+  minute) and a retry.
+- Logs carry counts and HTTP statuses only (`[screensaver] album: 120 photos
+  (cloudkit)`), never URLs, tokens or names.
+
+### Image proxy and caches
+
+- `GET /api/screensaver/photo/:id?size=full|thumb|blur`. `id` is the first 16
+  hex chars of sha256(token + asset key): opaque and stable across refreshes.
+  Unknown ids → 404.
+- Resizing is pure JavaScript (`jpeg-js` + an area-average resampler in
+  `screensaver/image.ts`), so the add-on image has no native modules and runs
+  unchanged on amd64 and aarch64 (Alpine/musl). Decode/encode runs one image
+  at a time. EXIF orientation is applied. `full` <= 1280 px long edge (a JPEG
+  that already fits and isn't rotated is passed through), `thumb` ~320 px,
+  `blur` = 48 px with a 3-pass box blur, stretched by the browser as the
+  letterbox fill (no CSS `filter`, so no GPU blur). PNG/WebP/GIF pass
+  through; HEIC or unknown data → 415.
+- Caches: memory LRU (300 entries / 48 MB) and disk LRU (4000 files /
+  400 MB, index rebuilt from mtimes on start) in `SCREENSAVER_CACHE_DIR`, else
+  `/data/screensaver-cache` when `/data/options.json` exists or `/data` is
+  writable, else `<tmpdir>/skylight-screensaver-cache`.
+  `Cache-Control: private, max-age=86400`.
+- Demo mode without an album: 12 generated gradient landscapes (landscape,
+  portrait, square), `source: "demo"`.
+
+### Frontend
+
+- `components/Screensaver.tsx` (`ScreensaverProvider`) wraps the shell and
+  owns `GET /api/screensaver` (shared with the Photos tab). State rules in
+  `lib/screensaver.ts` (`ScreensaverController`):
+  - idle (`startIdleTimer`, `screensaver_idle_minutes`, needs `enabled`) → show;
+  - helper `kiosk_screensaver` turns on → show (also if on at page load);
+    a tap hides it until the helper turns on again;
+  - helper turns off → hide (whatever started it) and restart the idle
+    countdown, so an untouched kiosk returns to the screensaver N minutes
+    later rather than immediately;
+  - **Play slideshow** (Photos tab) → show.
+  The calendar idle reset is a separate timer and unaffected.
+- Look (`screensaverLook`): photos; dimmed photos (quiet + `dim`); clock
+  (no photos); dimmed clock (quiet + `clock`, or quiet without photos).
+- Slideshow: shuffled (`ShuffleOrder`: each photo once per round, no repeat
+  across rounds), 1.4 s opacity crossfade (instant in perf mode), only the
+  next photo preloaded, the outgoing slide unmounts after its fade. Each slide
+  sits over the blur fill: `object-fit: cover` for near-16:9 landscape photos
+  (`photoFit`, aspect within 0.72–1.4× the screen's), `contain` for portrait
+  and odd ratios. Overlay (`ClockOverlay`): bottom-left, 44 px in, three
+  lines (weather icon + temperature + today's H/L via `todayHighLow` from
+  `api/weather`; 12-hour time; full date), white with a soft text shadow and
+  no panel, in self-hosted Fraunces (SOFT 100, WONK 0, OFL;
+  `src/assets/fonts/`, bundled by Vite with a relative URL). It drifts ±6 px
+  each minute. The clock-only looks use the same overlay, dimmed.
+- Dismissing: `attachTapSwallow` listens on `window` in the capture phase
+  (non-passive) for `pointerdown`/`touchstart`/`mousedown`/`keydown`; the first
+  one while visible dismisses and is `preventDefault` + `stopPropagation`ed,
+  as are the trailing `pointerup`/`touchend`/`mouseup`/`click` of the same
+  gesture (up to 2.5 s, then 450 ms after the finger lifts). React handlers and
+  the popover helpers in `lib/dismiss.ts` (document capture) never see it;
+  the idle timers (also on `window`) still count it as activity.
+- Photos tab (`views/PhotosView.tsx`): 6-column grid of `?size=thumb`
+  tiles. `LazyLoader` (`lib/photos.ts`) shares one IntersectionObserver
+  (480 px margin); a tile has an `<img>` only while near the viewport, so a
+  500+ photo album keeps a screenful or two of thumbnails decoded. The viewer
+  (`components/PhotoViewer.tsx`, portal, z-30: under night dim and the
+  screensaver) has swipe (`swipeAction`, >= 50 px, mostly horizontal), arrow
+  buttons, close, arrow keys / Escape, wrap-around (`viewerReducer`) and
+  preloads only the next photo. Empty states: no album, unreachable, empty.
 
 ## Security
 
@@ -393,6 +530,11 @@ Notes:
   `file:`, dot segments, backslashes and URL credentials are refused.
   Redirects are not followed, only JPEG/PNG/WebP/GIF (no SVG) up to 2 MB
   are accepted, with a 10 s timeout, `nosniff` and a 10-minute cache.
+- **Screensaver album.** The album link and its token stay on the server
+  (not in `/api/config`, `/api/screensaver` or logs). Photos are served by
+  opaque id only; the BFF fetches image bytes only from Apple content hosts
+  over https, with a size cap, and serves them with `nosniff` and a
+  `default-src 'none'` CSP. No new service calls.
 - **To-do toggles** only work on configured `todo.*` lists. **Camera
   snapshots** only work for configured cameras.
 - **`/ws`** accepts nothing from browsers except `ping` (there is no service

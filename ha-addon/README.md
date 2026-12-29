@@ -32,7 +32,7 @@ The full option set (every category, with generic placeholders) is in
 ```yaml
 title: Family Dashboard
 perfMode: false          # true disables backdrop blur (slow GPUs)
-defaultView: home        # home | calendar | chores | cameras | controls | floorplan
+defaultView: home        # home | calendar | chores | cameras | photos | controls | floorplan
 weather:
   entity_id: weather.home_nws
   forecast: twice_daily  # twice_daily (default) | daily | hourly
@@ -72,6 +72,12 @@ telemetry_sensors: [{ entity_id: sensor.outdoor_temperature }]
 safety_sensors: [{ entity_id: binary_sensor.smoke_detector }]
 persons: [{ entity_id: person.parent_1 }]
 homeInfo: []
+screensaver_album_url: ""        # public iCloud shared album link (empty = no photos)
+screensaver_idle_minutes: 5      # 0 = only via the helper / Play slideshow
+screensaver_interval_seconds: 15
+screensaver_quiet_start: "22:00"
+screensaver_quiet_end: "06:00"
+screensaver_quiet_mode: clock    # clock | dim | off
 ```
 
 **Weather.** NWS weather entities only provide `twice_daily` (day + night)
@@ -112,8 +118,43 @@ can't be tapped. The dashboard has no login on the direct port, so set
 your doors: the tiles become display-only and the add-on refuses lock and
 unlock requests.
 
+**Photo screensaver.** In the Photos app on your iPhone, open a shared
+album, tap the people icon and turn on **Public Website** (or copy the
+album's share link). Paste the link into `screensaver_album_url`; both
+`https://www.icloud.com/sharedalbum/#<token>` and
+`https://photos.icloud.com/shared/album/<token>` work. Anyone with that link
+can see the album, so only use one you're comfortable sharing that way. The
+add-on reads the album itself (every 30 minutes), resizes the photos and
+caches them in `/data/screensaver-cache`; the link never reaches the tablet.
+If the link isn't a shared album link, the log says so and photos stay off.
+
+- After `screensaver_idle_minutes` (default 5) without a touch: a slideshow
+  in random order, `screensaver_interval_seconds` (default 15) per photo, with
+  the weather (with today's high/low), the time and the date in the
+  bottom-left corner. Set it to `0` to start the
+  screensaver only from the helper or the Photos tab. The Calendar tab's
+  `calendar_idle_reset_minutes` keeps working on its own.
+- Any tap dismisses it; the tap does not press the button underneath.
+- Quiet hours (`screensaver_quiet_start` – `screensaver_quiet_end`, default
+  22:00–06:00, across midnight is fine): `clock` shows only a dimmed clock,
+  `dim` shows dimmed photos, `off` changes nothing.
+- The `kiosk_screensaver` helper: turning it on starts the screensaver
+  (photos, or the clock during quiet hours or without photos); a tap hides
+  it until the helper turns on again. Turning it off stops the screensaver,
+  even one that started on its own, and the idle countdown starts over.
+- No album: the idle screensaver stays off, the helper shows a clock and the
+  Photos tab explains how to connect one. Album unreachable: the last photos
+  stay; if there never were any, the clock is shown.
+
+**Photos tab.** Between Cameras and Controls. A grid of all album photos
+(thumbnails load as you scroll). Tap one for full screen; swipe or use the
+arrows, ✕ to close. **Play slideshow** starts the screensaver now. Browsing
+counts as activity, so the screensaver waits until nobody has touched the
+screen for `screensaver_idle_minutes`.
+
 The `active_view` input_select should have exactly the options `Home`,
-`Calendar`, `Chores`, `Cameras`, `Controls`.
+`Calendar`, `Chores`, `Cameras`, `Controls`. Photos and 3D are local to the
+tablet and are never written to the helper.
 
 Only the entities listed here are ever shown, streamed over `/ws`, or
 controllable through the dashboard (see [Security](../docs/architecture.md#security)).

@@ -8,6 +8,7 @@ import {
   helperEntities,
   objectId,
   publicConfig,
+  publicScreensaver,
   resolveCalendars,
   type CalendarEntity,
   type DashboardConfig,
@@ -28,6 +29,8 @@ import { HaError, type HaClient, type HaState, type TodoStatus } from './ha/type
 import { resolveCalendarRange } from './calendarRange.js';
 import { fetchForecastWithFallback, mergeForecastDaily, type ForecastTypeCache } from './weather.js';
 import { isAllowedPictureType, MAX_PICTURE_BYTES, pictureVersion } from './picture.js';
+import { ImageError, type PhotoSize } from './screensaver/image.js';
+import { PHOTO_ID_RE, ScreensaverService } from './screensaver/service.js';
 
 /**
  * Server version from apps/server/package.json (`../package.json` from both
@@ -141,6 +144,8 @@ export interface AppDeps {
   now?: () => number;
   /** Security log (rejected service calls, refused pictures). Defaults to console.warn. */
   log?: (msg: string) => void;
+  /** Photo screensaver source. Defaults to one built from the config (not started). */
+  screensaver?: ScreensaverService;
 }
 
 type Handler = (req: Request, res: Response) => Promise<unknown>;
@@ -156,6 +161,7 @@ export function createApp({
   startedAt = Date.now(),
   now = Date.now,
   log = (m: string) => console.warn(m),
+  screensaver = new ScreensaverService({ album: config.dashboard.screensaver.album, demo: config.demo, log }),
 }: AppDeps) {
   const app = express();
   const d = config.dashboard;
@@ -444,6 +450,49 @@ export function createApp({
       res.setHeader('Cache-Control', 'private, max-age=600');
       res.setHeader('ETag', `"${pictureVersion(picture)}"`);
       res.send(hit.body);
+    }),
+  );
+
+  /* ------------------------------- screensaver ------------------------------- */
+
+  /**
+   * Screensaver settings + photo ids. Never contains Apple URLs, guids or
+   * the album token: photos are addressed by opaque ids and proxied below.
+   */
+  app.get('/api/screensaver', (_req, res) => {
+    const list = screensaver.list();
+    res.json({
+      demo,
+      ...publicScreensaver(config),
+      source: list.source,
+      interval: d.screensaver.intervalSeconds,
+      photos: list.photos,
+      updatedAt: list.updatedAt ? new Date(list.updatedAt).toISOString() : null,
+      error: list.error,
+    });
+  });
+
+  app.get(
+    '/api/screensaver/photo/:id',
+    wrap(async (req, res) => {
+      const id = String(req.params.id ?? '');
+      const q = req.query.size;
+      const size: PhotoSize = q === 'thumb' ? 'thumb' : q === 'blur' ? 'blur' : 'full';
+      if (!PHOTO_ID_RE.test(id) || !screensaver.has(id)) return res.status(404).json({ error: 'photo not found' });
+      let img;
+      try {
+        img = await screensaver.getPhoto(id, size);
+      } catch (err) {
+        if (err instanceof ImageError) return res.status(415).json({ error: 'unsupported image' });
+        return res.status(502).json({ error: 'photo unavailable' });
+      }
+      if (!img) return res.status(404).json({ error: 'photo not found' });
+      res.setHeader('Content-Type', img.contentType);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Security-Policy', "default-src 'none'");
+      // Ids are stable per photo, so the tablet may keep them a while.
+      res.setHeader('Cache-Control', 'private, max-age=86400');
+      res.send(img.body);
     }),
   );
 

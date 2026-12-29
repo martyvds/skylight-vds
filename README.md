@@ -3,7 +3,8 @@
 A dark, glassmorphism family dashboard that runs full-screen on a repurposed
 **Skylight Calendar 15"** (Android 12, WebView 95, 1280×720 CSS viewport).
 It shows calendars, per-person to-do lists, weather, home controls, door and lock
-status and camera snapshots, all sourced from **Home Assistant**.
+status and camera snapshots, all sourced from **Home Assistant**, plus a photo
+screensaver and Photos tab fed by a public iCloud shared album.
 
 - **v1:** card layout (this release)
 - **v2:** interactive 3D floor plan view (planned, see [docs/architecture.md](docs/architecture.md#v2-3d-floor-plan))
@@ -72,7 +73,7 @@ List items use `entity_id` (the legacy `entity` key still works as an alias).
 
 | Key | Purpose |
 |---|---|
-| `title`, `defaultView` | Header title, initial tab (`home` / `calendar` / `chores` / `cameras` / `controls` / `floorplan`) |
+| `title`, `defaultView` | Header title, initial tab (`home` / `calendar` / `chores` / `cameras` / `photos` / `controls` / `floorplan`) |
 | `perfMode` | Disable backdrop blur on slow GPUs (also `?perf=1`) |
 | `weather.entity_id` | one `weather.*` entity + `forecast: twice_daily\|daily\|hourly` (default `twice_daily`, falls back to what the entity supports) |
 | `calendars`, `calendarDays` | `calendar.*` with `label` + `color`, look-ahead window (Home card) |
@@ -88,9 +89,27 @@ List items use `entity_id` (the legacy `entity` key still works as an alias).
 | `telemetry_sensors`, `safety_sensors` | `sensor.*` values, smoke/CO/leak `binary_sensor.*` |
 | `persons` | `person.*` presence in the title bar on every view: avatar (the person's HA picture, proxied by the BFF, else initials), short name (`label`, else the first word of the friendly name) and Home / Away / zone |
 | `homeInfo` | optional extra status tiles (any domain) |
+| `screensaver_album_url` | public iCloud shared album link, `https://www.icloud.com/sharedalbum/#<token>` or `https://photos.icloud.com/shared/album/<token>` (default empty = no photos). Never sent to the browser |
+| `screensaver_idle_minutes` | minutes without input before the photo screensaver starts (default 5, `0` = only via the helper / Play slideshow). Independent of `calendar_idle_reset_minutes` |
+| `screensaver_interval_seconds` | seconds per photo (default 15) |
+| `screensaver_quiet_start`, `screensaver_quiet_end`, `screensaver_quiet_mode` | quiet hours (default 22:00–06:00, may wrap midnight): `clock` = dimmed clock only (default), `dim` = dimmed photos, `off` |
 
 Environment: `HA_URL`, `HA_TOKEN`, `CONFIG_PATH`, `PORT` (8099), `WEB_DIST`,
-`PERF_MODE`, `DEMO=1`, `LOCKS_CONTROLS` (overrides `locks_controls`).
+`PERF_MODE`, `DEMO=1`, `LOCKS_CONTROLS` (overrides `locks_controls`),
+`SCREENSAVER_ALBUM_URL` (overrides `screensaver_album_url`),
+`SCREENSAVER_CACHE_DIR` (resized photo cache; default `/data/screensaver-cache`
+in the add-on, else the OS temp dir).
+
+### Photo screensaver and Photos tab
+
+After `screensaver_idle_minutes` without a touch, the tablet shows a shuffled
+slideshow of the album with a small clock and the current weather. A tap
+dismisses it without pressing whatever is underneath. The
+`kiosk_screensaver` helper starts it too (and stops it when turned off), and
+the **Photos** tab has a thumbnail grid, a full-screen viewer and **Play
+slideshow**. Without an album the idle screensaver is off, the helper shows a
+clock, and demo mode uses generated placeholder images. Details:
+[docs/architecture.md](docs/architecture.md#photo-screensaver).
 
 ## Kiosk
 

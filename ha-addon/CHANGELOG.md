@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.1.6
+
+### Added
+
+- **Photo screensaver.** Point `screensaver_album_url` at a public iCloud
+  shared album link (`https://www.icloud.com/sharedalbum/#…` or
+  `https://photos.icloud.com/shared/album/…`). After
+  `screensaver_idle_minutes` (default 5) without a touch the screen shows a
+  slideshow of the album, a new photo every `screensaver_interval_seconds`
+  (default 15) in random order, with the weather (current temperature and
+  today's high/low), the time and the date in the bottom-left corner, set in
+  a soft rounded serif (Fraunces, bundled, works offline). Landscape photos
+  fill the screen edge to edge; portrait and odd-ratio photos are framed by a
+  soft, blurred copy of themselves. Any tap ends it, and that tap never presses the button
+  underneath. New photos in the album appear within about 30 minutes.
+- **Quiet hours.** Between `screensaver_quiet_start` and
+  `screensaver_quiet_end` (default 22:00–06:00) the screensaver shows only a
+  dimmed clock (`screensaver_quiet_mode: clock`), dimmed photos (`dim`), or
+  behaves normally (`off`).
+- **Photos tab** (after Cameras): all album photos as a scrollable grid.
+  Tap one to view it full screen; swipe or use the arrows to browse, ✕ to
+  close. **Play slideshow** starts the screensaver right away. Browsing
+  keeps the screensaver away.
+- The `kiosk_screensaver` helper now starts the photo screensaver (or the
+  clock when there are no photos or it is quiet hours). Turning the helper
+  off stops it.
+
+### Notes
+
+- Without an album the idle screensaver stays off and the Photos tab
+  explains how to connect one. The helper still shows the clock.
+- Photos are resized and cached by the add-on (in `/data`), so the tablet
+  only downloads small images. The album link is never sent to the tablet.
+- Turn off your kiosk app's own screensaver (see the kiosk notes).
+
 ## 0.1.5
 
 ### Added

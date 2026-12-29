@@ -8,7 +8,7 @@
 
 title: "Family Dashboard"
 perfMode: false          # true disables backdrop blur (slow GPUs)
-defaultView: home        # home | calendar | chores | cameras | controls | floorplan
+defaultView: home        # home | calendar | chores | cameras | photos | controls | floorplan
 
 # --- Weather: one weather.* entity ------------------------------------------
 weather:
@@ -133,3 +133,18 @@ persons:                 # person.*
 
 # --- Extra status tiles (optional, any domain) ------------------------------
 homeInfo: []
+
+# --- Photo screensaver + Photos tab -----------------------------------------
+# A PUBLIC iCloud shared album link (Photos app → shared album → People /
+# Share → Public Website / Share Link). Both formats work:
+#   https://www.icloud.com/sharedalbum/#<token>
+#   https://photos.icloud.com/shared/album/<token>
+# Empty = no photos (the Photos tab shows a hint; the HA helper still shows
+# the clock screensaver). Keep your real link out of git (config.local.yaml
+# is git-ignored). The link never reaches the browser.
+screensaver_album_url: ""
+screensaver_idle_minutes: 5        # start after N minutes without a touch (0 = only via helper / Play)
+screensaver_interval_seconds: 15   # seconds per photo
+screensaver_quiet_start: "22:00"   # quiet hours (may wrap midnight)
+screensaver_quiet_end: "06:00"
+screensaver_quiet_mode: clock      # clock = dimmed clock only | dim = dimmed photos | off
