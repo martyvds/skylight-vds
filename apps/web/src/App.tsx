@@ -8,7 +8,8 @@ import { HelpersProvider, useHelpers } from './lib/helpers';
 import type { UiConfig, ViewId } from './lib/types';
 import { queryFlag } from './lib/url';
 import { useResource } from './lib/useResource';
-import { optionForView, toViewId, viewForOption, VIEWS } from './views/registry';
+import { ViewSync } from './lib/viewSync';
+import { toViewId, VIEWS } from './views/registry';
 
 const VIEW_KEY = 'skylight-dashboard:view';
 
@@ -66,32 +67,31 @@ function Shell({ config, perf }: { config: UiConfig; perf: boolean }) {
     }
   };
 
-  // Follow the HA active_view helper whenever it *changes* (not on every
-  // refetch), so a local tap on a non-HA view like 3D isn't undone.
-  const lastSeen = useRef<string | null | undefined>(undefined);
-  const skipFirst = useRef(queryView() !== null); // ?view= wins on page load
+  // Two-way sync with the HA active_view helper; rules in lib/viewSync.ts.
+  // The first live helper value is only a baseline (the local view wins and
+  // is written back); later changes switch tabs unless they're our own echo.
+  const sync = useRef<ViewSync | null>(null);
+  if (sync.current === null) {
+    sync.current = new ViewSync({ enabled: helpers.entities.active_view !== null, initialView: view });
+  }
   const helperView = helpers.values.active_view;
+  const { live, selectActiveView } = helpers;
   useEffect(() => {
-    if (helperView === lastSeen.current) return;
-    const first = lastSeen.current === undefined;
-    lastSeen.current = helperView;
-    if (helperView === null) return;
-    if (first && skipFirst.current) return;
-    const v = viewForOption(helperView);
-    if (v) {
-      setView(v);
-      persist(v);
+    const r = sync.current!.observe(helperView, live);
+    if (r.switchTo) {
+      setView(r.switchTo);
+      persist(r.switchTo);
     }
-  }, [helperView]);
+    if (r.write) void selectActiveView(r.write);
+    // Deliberately keyed on the value only: selectActiveView changes identity
+    // with every helper update and must not re-run the sync.
+  }, [helperView, live]);
 
   const changeView = (v: ViewId) => {
     setView(v);
     persist(v);
-    const option = optionForView(v);
-    if (option && helpers.entities.active_view && option !== helperView) {
-      lastSeen.current = option; // our own change; don't bounce on the echo
-      void helpers.selectActiveView(option);
-    }
+    const option = sync.current!.select(v);
+    if (option) void helpers.selectActiveView(option);
   };
 
   const Active = (VIEWS.find((x) => x.id === view) ?? VIEWS[0]!).component;
