@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Header } from './components/Header';
 import { NightDimOverlay, Screensaver } from './components/Overlays';
 import { TabRail } from './components/TabRail';
+import { CalendarFilterProvider } from './lib/calendarFilter';
 import { demoConfig } from './lib/demo';
 import { HelpersProvider, useHelpers } from './lib/helpers';
 import type { UiConfig, ViewId } from './lib/types';
@@ -46,7 +47,9 @@ export function App() {
   }
   return (
     <HelpersProvider config={config}>
-      <Shell config={config} perf={perf} />
+      <CalendarFilterProvider>
+        <Shell config={config} perf={perf} />
+      </CalendarFilterProvider>
     </HelpersProvider>
   );
 }

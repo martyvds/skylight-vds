@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.1.2
+
+### Added
+
+- **Toggleable calendars.** Tap a calendar chip in the legend (top right of
+  the Calendar view, top of the Home calendar card) to hide or show that
+  calendar's events. Hidden calendars are dimmed with a dashed outline and
+  their events disappear immediately. A **Show all** button appears while
+  anything is hidden. Every chip is at least 48×48 px for touch.
+- The selection is shared between the Home card and the Calendar view and is
+  saved on the device (browser `localStorage`, key
+  `skylight.hiddenCalendars`), so it survives reloads and reboots. Newly
+  added calendars are shown by default; removed calendars are ignored.
+
+### Future work
+
+- Optional sync of the hidden calendars through a Home Assistant helper, so
+  several screens share one selection. For now the selection is per device.
+
 ## 0.1.1
 
 ### Added

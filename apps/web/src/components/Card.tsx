@@ -15,8 +15,8 @@ export function Card({ title, children, className = '', status, updatedAt, actio
   return (
     <section className={`glass flex min-h-0 flex-col p-4 ${className}`}>
       <header className="mb-3 flex min-h-[24px] items-center justify-between gap-2">
-        <h2 className="card-title">{title}</h2>
-        <div className="flex items-center gap-2">
+        <h2 className="card-title shrink-0">{title}</h2>
+        <div className="flex min-w-0 items-center gap-2">
           {status && <StaleBadge status={status} updatedAt={updatedAt ?? null} />}
           {action}
         </div>
@@ -31,7 +31,7 @@ export function StaleBadge({ status, updatedAt }: { status: ResourceStatus; upda
   const offline = status === 'offline';
   return (
     <span
-      className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+      className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ${
         offline ? 'bg-amber-400/15 text-amber-200' : 'bg-white/10 text-white/60'
       }`}
       title={updatedAt ? `Last updated ${new Date(updatedAt).toLocaleString()}` : undefined}

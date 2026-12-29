@@ -103,4 +103,16 @@ jobs:
               exit 1
             fi
           fi
-          gh release create "$tag" --target "$GITHUB_SHA" --title "$tag" --notes "Initial release of the Skylight Dashboard Home Assistant add-on. Prebuilt images are published for amd64 and aarch64."
+          # Release body: the "## <ver>" section of ha-addon/CHANGELOG.md
+          # (up to the next "## " heading), else a generic line. GitHub's
+          # generated notes (merged PRs, contributors) are appended.
+          notes="$(awk -v ver="$ver" '
+            /^## / { if (found) exit; h = $2; if (h == ver || h == "v" ver) { found = 1; next } }
+            found { print }
+          ' ha-addon/CHANGELOG.md | sed -e '/./,$!d')"
+          if [ -z "$(printf '%s' "$notes" | tr -d '[:space:]')" ]; then
+            notes="Skylight Dashboard v$ver"
+          fi
+          printf '%s\n\nPrebuilt images are published for amd64 and aarch64.\n' "$notes" > release-notes.md
+          gh release create "$tag" --target "$GITHUB_SHA" --title "Skylight Dashboard $tag" \
+            --notes-file release-notes.md --generate-notes

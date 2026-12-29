@@ -1,8 +1,10 @@
 import { Card, Empty, Skeleton } from '../components/Card';
+import { CalendarLegend } from '../components/CalendarLegend';
 import { DropIcon, WeatherIcon } from '../components/Icons';
+import { activeHidden, filterEvents, useCalendarFilter } from '../lib/calendarFilter';
 import { demoCalendar, demoWeather } from '../lib/demo';
 import { conditionLabel, dayHeading, formatTime, localDayKey, parseEventDate, round } from '../lib/format';
-import type { CalendarData, CalendarEvent, CalendarInfo, DailyWeather, UiConfig, WeatherData } from '../lib/types';
+import type { CalendarData, CalendarEvent, DailyWeather, UiConfig, WeatherData } from '../lib/types';
 import { useResource } from '../lib/useResource';
 
 interface DayGroup {
@@ -37,8 +39,12 @@ export function CalendarWidget({ config, className }: { config: UiConfig; classN
     entities: config.calendars.map((c) => c.entity_id),
     fallback: demoCalendar,
   });
+  const filter = useCalendarFilter();
+  const calendars = r.data?.calendars ?? config.calendars;
+  const someHidden = activeHidden(filter.hidden, calendars).length > 0;
   const now = new Date();
-  const groups = r.data ? groupByDay(r.data.events, now) : [];
+  // Filter first, so any later limit only ever counts visible events.
+  const groups = r.data ? groupByDay(filterEvents(r.data.events, filter.hidden), now) : [];
 
   return (
     <Card
@@ -46,12 +52,21 @@ export function CalendarWidget({ config, className }: { config: UiConfig; classN
       className={className}
       status={r.status}
       updatedAt={r.updatedAt}
-      action={<Legend calendars={r.data?.calendars ?? config.calendars} />}
     >
+      {calendars.length > 0 && (
+        <CalendarLegend
+          calendars={calendars}
+          hidden={filter.hidden}
+          onToggle={filter.toggle}
+          onShowAll={filter.showAll}
+          align="start"
+          className="-mx-0.5 -mt-2 mb-1 shrink-0"
+        />
+      )}
       {!r.data ? (
         <Skeleton lines={5} />
       ) : groups.length === 0 ? (
-        <Empty>Nothing scheduled</Empty>
+        <Empty>{someHidden ? 'Nothing scheduled in the shown calendars' : 'Nothing scheduled'}</Empty>
       ) : (
         <div className="scroll-y -mr-2 flex-1 pr-2">
           {groups.map((g) => (
@@ -93,20 +108,6 @@ function EventRow({ ev }: { ev: CalendarEvent }) {
         </div>
       </div>
     </li>
-  );
-}
-
-/** Calendar legend. Uses the list from the latest /api/calendar response, so auto-discovered calendars show up without a reload. */
-function Legend({ calendars }: { calendars: CalendarInfo[] }) {
-  return (
-    <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-2.5 gap-y-0.5">
-      {calendars.map((c) => (
-        <span key={c.entity_id} className="flex items-center gap-1 whitespace-nowrap text-[11px] text-white/60">
-          <span className="h-2 w-2 rounded-full" style={{ backgroundColor: c.color }} />
-          {c.label}
-        </span>
-      ))}
-    </div>
   );
 }
 
@@ -177,6 +178,9 @@ export function CalendarWeekWidget({ config, className }: { config: UiConfig; cl
     fallback: demoWeather,
     enabled: showWeather,
   });
+  const filter = useCalendarFilter();
+  const calendars = r.data?.calendars ?? config.calendars;
+  const events = r.data ? filterEvents(r.data.events, filter.hidden) : [];
   const byDate = new Map<string, DailyWeather>();
   for (const w of weather.data?.daily ?? []) byDate.set(w.date, w);
   const now = new Date();
@@ -193,14 +197,18 @@ export function CalendarWeekWidget({ config, className }: { config: UiConfig; cl
       className={className}
       status={r.status}
       updatedAt={r.updatedAt}
-      action={<Legend calendars={r.data?.calendars ?? config.calendars} />}
+      action={
+        calendars.length > 0 ? (
+          <CalendarLegend calendars={calendars} hidden={filter.hidden} onToggle={filter.toggle} onShowAll={filter.showAll} className="-my-2" />
+        ) : undefined
+      }
     >
       {!r.data ? (
         <Skeleton lines={5} />
       ) : (
         <div className="grid min-h-0 flex-1 grid-rows-1 gap-2" style={{ gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))` }}>
           {days.map((day, i) => {
-            const evs = eventsOnDay(r.data!.events, day);
+            const evs = eventsOnDay(events, day);
             const allDay = evs.filter((e) => e.allDay);
             const timed = evs.filter((e) => !e.allDay);
             return (

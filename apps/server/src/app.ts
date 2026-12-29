@@ -26,7 +26,7 @@ import {
 import { HaError, type HaClient, type HaState, type TodoStatus } from './ha/types.js';
 import { fetchForecastWithFallback, mergeForecastDaily, type ForecastTypeCache } from './weather.js';
 
-export const VERSION = '0.1.1';
+export const VERSION = '0.1.2';
 
 /** How long resolved HA metadata (time zone, auto calendar list) is reused. */
 const TIME_ZONE_TTL_MS = 60 * 60_000;
