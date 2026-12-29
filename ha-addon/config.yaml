@@ -1,5 +1,5 @@
 name: Skylight Dashboard
-version: "0.1.3"
+version: "0.1.4"
 slug: skylight_dashboard
 description: Dark glassmorphism family dashboard (calendar, to-dos, weather, controls) for wall tablets, powered by Home Assistant.
 url: https://github.com/<owner>/<repo>

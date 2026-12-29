@@ -177,9 +177,24 @@ dropped and retried.
     `input_boolean.toggle`.
   - `kiosk_screensaver` on → full-screen dim clock (drifts once a minute
     against burn-in). A tap dismisses it locally until the helper turns on again.
-  - `active_view` → the kiosk follows the helper whenever its value *changes*.
-    Tapping a tab switches locally and calls `input_select.select_option` with
-    the tab's option (3D is local only). `?view=` wins on page load.
+  - `active_view` → two-way sync, rules in `src/lib/viewSync.ts` (`ViewSync`):
+    - On load the view is `?view=` > remembered (`localStorage`) >
+      `defaultView`. Helper values are ignored until `/api/helpers` has been
+      fetched live once (`useHelpers().live`; cached values never count).
+      The first live *available* value is only a baseline: the local view
+      (including tabs tapped meanwhile) wins and is written with
+      `input_select.select_option` if it maps to an option and differs.
+      While the helper is unknown / unavailable (`active_view: null`, e.g.
+      HA still starting) nothing is written and the view is kept.
+    - Afterwards the kiosk follows the helper only when its value *changes*.
+    - Tapping a tab switches locally and writes the tab's option (3D is local
+      only). For 5 s after the latest write, values equal to an option we
+      wrote, or to the helper value from before those writes, are treated as
+      echoes / stale polls and ignored; any other value is an external change.
+    - If the helper later becomes unavailable, taps stay local. When it
+      returns with its previous value (or one we just wrote) that is not a
+      change: the local view is kept and written back if it differs. Any
+      other value switches.
 - **Calendar view** (`views/CalendarView.tsx`, `components/CalendarToolbar.tsx`,
   `widgets/calendarViews.tsx`, pure date math in `lib/calendarDates.ts`):
   - One toolbar row: view picker (**Week ▾**: Day / Week / Month), **Filter**

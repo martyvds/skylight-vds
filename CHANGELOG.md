@@ -3,6 +3,40 @@
 All notable changes to this project. The Home Assistant add-on changelog
 shown in the HA UI lives in [`ha-addon/CHANGELOG.md`](ha-addon/CHANGELOG.md).
 
+## 0.1.4
+
+- Fix: opening the dashboard on a specific view (`?view=calendar`, the
+  remembered tab, or a tab tapped while loading) no longer jumps back to
+  Home when the `active_view` helper loads or reports its state. Cause: the
+  sync effect in `App.tsx` treated the first value it saw (the empty `null`
+  before `/api/helpers` returned) as the baseline, so the first real value
+  ("Home") counted as a change; `?view=` protection was spent on that `null`.
+  A stale poll racing a tab write also bounced the view back.
+- View sync moved into a pure controller, `apps/web/src/lib/viewSync.ts`
+  (`ViewSync`), used by `App.tsx`:
+  - Precedence on load: `?view=` > remembered view (`localStorage`) >
+    `defaultView`. The helper's state is ignored until it has been fetched
+    live once (`useHelpers().live`; cached values never switch the view).
+    The first live *available* value is only a baseline: the local view wins
+    and is written to the helper with `select_option` when it maps to an
+    option and differs (3D stays local). If the helper is unknown /
+    unavailable at load (`active_view: null`, e.g. HA still starting), the
+    view and any taps are kept and nothing is written until a real value
+    arrives, which then becomes the baseline.
+  - Afterwards only a change of the helper value switches the view.
+  - Echo suppression: for 5 s after our latest write, values equal to an
+    option we wrote or to the helper value from before those writes are
+    ignored; any other value is an external change and switches. Covers
+    rapid consecutive taps and failed writes (rollback keeps the tapped tab).
+  - A helper that becomes unavailable and returns with its previous value
+    (or an option we wrote) doesn't switch; the local view is written back
+    if it differs. A different value switches.
+- `selectActiveView` always calls HA (the controller decides when) and rolls
+  back only if nothing newer replaced its optimistic value.
+- Tests: `apps/web/test/view-sync.test.ts` (initial load, helper
+  unavailable at load and later, echoes, rapid taps, external changes,
+  missing helper).
+
 ## 0.1.3
 
 - Calendar view reworked around a Skylight-style toolbar row: a **Week ▾**

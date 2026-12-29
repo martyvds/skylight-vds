@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.1.4
+
+### Fixed
+
+- **The dashboard no longer jumps back to Home on its own.** Opening a
+  specific view (for example `?view=calendar`, or the tab the screen
+  remembered) stayed put only until the `active_view` helper loaded, then
+  switched to whatever the helper said. Now the screen keeps its view and
+  updates the helper to match. This also holds when the helper is not
+  available yet (for example while Home Assistant is still starting) and
+  only shows up later.
+- The dashboard no longer switches when the helper is briefly unavailable
+  and comes back with the same value.
+- Tapping tabs quickly, or a tap whose update to Home Assistant fails, no
+  longer bounces you back to the previous tab.
+
+### Changed
+
+- The dashboard follows the `active_view` helper only when its value
+  **changes** after the page has loaded (from an automation, a script or the
+  HA UI). Its own updates are ignored for a few seconds.
+- On load the view is chosen in this order: `?view=` in the URL, then the
+  tab last used on this screen, then `defaultView`.
+
 ## 0.1.3
 
 ### Added
