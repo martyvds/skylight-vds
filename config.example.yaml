@@ -82,6 +82,10 @@ locks:                   # lock.*
     label: Front Door
   - entity_id: lock.back_door
     label: Back Door
+# Lock / unlock from the tablet (default true). Unlocking always asks for
+# confirmation on screen. false = lock tiles are display-only and the BFF
+# rejects lock.lock / lock.unlock.
+locks_controls: true
 obstruction_sensors:     # binary_sensor.* (on = obstructed)
   - entity_id: binary_sensor.garage_door_obstruction
     label: Garage Obstruction

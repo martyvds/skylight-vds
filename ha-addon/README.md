@@ -58,6 +58,7 @@ helpers:                 # each optional; clear a field to disable it
   active_view: input_select.skylight_active_view
 covers: [{ entity_id: cover.garage_door }]
 locks: [{ entity_id: lock.front_door }]
+locks_controls: true     # lock/unlock from the tablet; unlock asks first (false = display only)
 obstruction_sensors: [{ entity_id: binary_sensor.garage_door_obstruction }]
 cameras:
   - id: front_door
@@ -93,6 +94,23 @@ the Week or Month view to open it in Day view, which lists times, locations
 and notes. The picked view is remembered on the screen. After
 `calendar_idle_reset_minutes` (default 5) without a touch the calendar jumps
 back to today and closes any open menu; set it to `0` to turn that off.
+
+**Who's home.** The people under `persons` appear in the title bar on every
+tab: their Home Assistant picture (or initials), a short name and where they
+are. A green ring means home; otherwise the avatar is dimmed and shows
+"Away" or the zone name (for example "Work"). Without a `label`, the first
+word of the person's name in HA is used. Pictures are fetched by the add-on,
+so the tablet never needs a Home Assistant login.
+
+**Locks.** Locks show on the Home card next to the garage door as Locked
+(green), Unlocked (amber), Jammed (red) or Unavailable (dimmed). With
+`locks_controls: true` (the default) tap a lock tile to lock it. Unlocking
+always asks first ("Unlock Front Door?") and cancels itself after about 10
+seconds; the same applies on the Controls tab. Jammed or unavailable locks
+can't be tapped. The dashboard has no login on the direct port, so set
+`locks_controls: false` if anyone on your network shouldn't be able to unlock
+your doors: the tiles become display-only and the add-on refuses lock and
+unlock requests.
 
 The `active_view` input_select should have exactly the options `Home`,
 `Calendar`, `Chores`, `Cameras`, `Controls`.

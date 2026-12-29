@@ -66,6 +66,22 @@ export const LockIcon = (p: P & { open?: boolean }) => {
   );
 };
 
+/** Lock with a warning mark (jammed). */
+export const LockAlertIcon = (p: P) => (
+  <Svg {...p}>
+    <rect x="4" y="11" width="16" height="10" rx="2" />
+    <path d="M8 11V7a4 4 0 0 1 8 0v4M12 14.5v2.5M12 19.4v.1" />
+  </Svg>
+);
+
+/** Lock with a slash (unavailable). */
+export const LockOffIcon = (p: P) => (
+  <Svg {...p}>
+    <rect x="4" y="11" width="16" height="10" rx="2" />
+    <path d="M8 11V7a4 4 0 0 1 8 0v4M3 3l18 18" />
+  </Svg>
+);
+
 export const DoorIcon = (p: P) => (
   <Svg {...p}>
     <path d="M5 21V4a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v17M3 21h18" />

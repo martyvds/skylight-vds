@@ -1,8 +1,9 @@
 import { Card, Empty, Skeleton } from '../components/Card';
 import { DoorIcon, GarageIcon, LockIcon, ShieldIcon, ThermoIcon } from '../components/Icons';
 import { demoHomeInfo } from '../lib/demo';
-import type { HomeInfoData, HomeInfoItem, PersonInfo, UiConfig } from '../lib/types';
+import type { HomeInfoData, HomeInfoItem, UiConfig } from '../lib/types';
 import { useResource } from '../lib/useResource';
+import { LockError, LockTile, UnlockConfirm, useLockControls } from './locks';
 
 export function homeInfoEntities(config: UiConfig): string[] {
   return [
@@ -12,7 +13,6 @@ export function homeInfoEntities(config: UiConfig): string[] {
     ...config.obstruction_sensors,
     ...config.telemetry_sensors,
     ...config.safety_sensors,
-    ...config.persons,
   ].map((e) => e.entity_id);
 }
 
@@ -55,38 +55,10 @@ function SafetyTile({ items }: { items: HomeInfoItem[] }) {
   );
 }
 
-function Person({ p }: { p: PersonInfo }) {
-  const initials = p.label
-    .split(/\s+/)
-    .map((w) => w.charAt(0))
-    .join('')
-    .slice(0, 2)
-    .toUpperCase();
-  return (
-    <div className="flex min-w-0 items-center gap-1" title={`${p.label}: ${p.display}`}>
-      <span
-        className={`relative flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold ${
-          p.home ? 'bg-emerald-400/20 text-emerald-100' : 'bg-white/10 text-white/55'
-        }`}
-      >
-        {initials}
-        <span
-          className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-ink-900 ${
-            p.home ? 'bg-emerald-400' : 'bg-white/30'
-          }`}
-        />
-      </span>
-      <span className="min-w-0 leading-tight">
-        <span className="block truncate text-[12px] text-white/80">{p.label}</span>
-        <span className="block truncate text-[11px] text-white/45">{p.display}</span>
-      </span>
-    </div>
-  );
-}
-
 /**
- * Home status card: who's home, garage, locks, safety summary, telemetry and
- * any extra status tiles. Dinner tonight / family note live in the header.
+ * Home status card: garage, locks (tappable when locks_controls is on),
+ * safety summary, telemetry and any extra status tiles. Who's home lives in
+ * the header; dinner tonight / family note too.
  */
 export function HomeInfoWidget({ config, className }: { config: UiConfig; className?: string }) {
   const r = useResource<HomeInfoData>('api/home-info', {
@@ -95,16 +67,14 @@ export function HomeInfoWidget({ config, className }: { config: UiConfig; classN
     fallback: demoHomeInfo,
   });
   const d = r.data;
+  const controls = config.locksControls === true;
+  const lockItems = d?.locks ?? [];
+  const locks = useLockControls(lockItems, controls, r.refresh);
   const status: HomeInfoItem[] = d
-    ? [
-        ...d.garage.covers,
-        ...d.garage.obstruction_sensors.filter((o) => o.attention),
-        ...d.locks,
-        ...d.items,
-      ]
+    ? [...d.garage.covers, ...d.garage.obstruction_sensors.filter((o) => o.attention), ...d.items]
     : [];
   const empty =
-    d && status.length + d.persons.length + d.telemetry_sensors.length + d.safety_sensors.length === 0;
+    d && status.length + lockItems.length + d.telemetry_sensors.length + d.safety_sensors.length === 0;
 
   return (
     <Card title="Home" className={className} status={r.status} updatedAt={r.updatedAt}>
@@ -114,21 +84,26 @@ export function HomeInfoWidget({ config, className }: { config: UiConfig; classN
         <Empty>Nothing configured</Empty>
       ) : (
         <div className="scroll-y -mr-2 flex min-h-0 flex-1 flex-col gap-2 pr-2">
-          {d.persons.length > 0 && (
-            <div className={`grid gap-1.5 ${d.persons.length > 4 ? 'grid-cols-3' : 'grid-cols-4'}`}>
-              {d.persons.map((p) => (
-                <Person key={p.entity_id} p={p} />
-              ))}
-            </div>
-          )}
-          {(status.length > 0 || d.safety_sensors.length > 0) && (
+          {(status.length > 0 || lockItems.length > 0 || d.safety_sensors.length > 0) && (
             <ul className="grid grid-cols-2 gap-1.5">
-              {status.map((item) => (
+              {d.garage.covers.map((item) => (
+                <StatusTile key={item.entity_id} item={item} />
+              ))}
+              {lockItems.map((l) => (
+                <LockTile
+                  key={l.entity_id}
+                  item={l}
+                  view={locks.controller.view(l)}
+                  onTap={controls ? () => locks.controller.tap(l) : undefined}
+                />
+              ))}
+              {status.slice(d.garage.covers.length).map((item) => (
                 <StatusTile key={item.entity_id} item={item} />
               ))}
               {d.safety_sensors.length > 0 && <SafetyTile items={d.safety_sensors} />}
             </ul>
           )}
+          <LockError locks={locks} />
           {d.telemetry_sensors.length > 0 && (
             <ul className="grid grid-cols-4 gap-1.5">
               {d.telemetry_sensors.map((t) => (
@@ -141,6 +116,7 @@ export function HomeInfoWidget({ config, className }: { config: UiConfig; classN
           )}
         </div>
       )}
+      <UnlockConfirm locks={locks} />
     </Card>
   );
 }

@@ -74,10 +74,10 @@ describe('ha-addon/config.yaml', () => {
     expect(addon.schema.calendars_exclude).toEqual(['str']);
   });
 
-  it('is version 0.1.4 with matching changelog entries and package versions', () => {
-    expect(addon.version).toBe('0.1.4');
+  it('is version 0.1.5 with matching changelog entries and package versions', () => {
+    expect(addon.version).toBe('0.1.5');
     for (const f of ['ha-addon/CHANGELOG.md', 'CHANGELOG.md']) {
-      expect(fs.readFileSync(path.join(ROOT, f), 'utf8'), f).toMatch(/^## 0\.1\.4/m);
+      expect(fs.readFileSync(path.join(ROOT, f), 'utf8'), f).toMatch(/^## 0\.1\.5/m);
     }
     for (const f of ['package.json', 'apps/server/package.json', 'apps/web/package.json']) {
       expect(JSON.parse(fs.readFileSync(path.join(ROOT, f), 'utf8')).version, f).toBe(addon.version);
@@ -99,6 +99,13 @@ describe('ha-addon/config.yaml', () => {
     expect(addon.schema.calendar_idle_reset_minutes).toBe('int(0,1440)');
     expect(normalizeConfig(addon.options).calendarIdleResetMinutes).toBe(5);
     expect(normalizeConfig(example).calendarIdleResetMinutes).toBe(5);
+  });
+
+  it('exposes locks_controls (bool, default true)', () => {
+    expect(addon.options.locks_controls).toBe(true);
+    expect(addon.schema.locks_controls).toBe('bool');
+    expect(normalizeConfig(addon.options).locks_controls).toBe(true);
+    expect(normalizeConfig(example).locks_controls).toBe(true);
   });
 
   it('defaults the forecast to twice_daily and calendar auto-discovery off', () => {

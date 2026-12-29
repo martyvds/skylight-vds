@@ -19,7 +19,10 @@ FROM ${NODE_IMAGE} AS runtime
 # version (.github/workflows/addon-image.yml); local builds can pass
 # --build-arg BUILD_VERSION=x.y.z, else the label says "dev".
 ARG BUILD_VERSION=dev
+# /api/health reads apps/server/package.json (copied below); BUILD_VERSION is
+# only its fallback.
 ENV NODE_ENV=production \
+    BUILD_VERSION=${BUILD_VERSION} \
     PORT=8099 \
     HOST=0.0.0.0 \
     WEB_DIST=/app/web

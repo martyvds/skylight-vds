@@ -51,9 +51,16 @@ export const api = {
       body: JSON.stringify({ uid, status }),
     }),
 
-  callService: (domain: string, service: string, entityId: string, data: Record<string, unknown> = {}) =>
+  /** `confirm: true` is required by the BFF for lock.unlock (after the on-screen confirmation). */
+  callService: (
+    domain: string,
+    service: string,
+    entityId: string,
+    data: Record<string, unknown> = {},
+    opts: { confirm?: boolean } = {},
+  ) =>
     request<{ ok: boolean }>('api/ha/service', {
       method: 'POST',
-      body: JSON.stringify({ domain, service, entityId, data }),
+      body: JSON.stringify({ domain, service, entityId, data, ...(opts.confirm ? { confirm: true } : {}) }),
     }),
 };

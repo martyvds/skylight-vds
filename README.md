@@ -81,14 +81,16 @@ List items use `entity_id` (the legacy `entity` key still works as an alias).
 | `todos` | `todo.*` with `label` and optional `person` (Chores tab) |
 | `scenes` | `scene.*` buttons |
 | `helpers` | optional `night_dim`, `kiosk_screensaver` (`input_boolean`), `dinner_tonight`, `family_note` (`input_text`), `active_view` (`input_select`) |
-| `covers`, `locks`, `obstruction_sensors` | garage doors, locks, garage obstruction `binary_sensor.*` |
+| `covers`, `locks`, `obstruction_sensors` | garage doors, locks, garage obstruction `binary_sensor.*` (lock tiles sit next to the garage tiles on the Home card) |
+| `locks_controls` | lock / unlock from the tablet (default `true`). Locking is one tap; unlocking asks for confirmation first. `false` = lock tiles are display-only and the BFF rejects `lock.lock` / `lock.unlock` |
 | `cameras` | `{ id, entity_id, label }` snapshots at `/api/cameras/<id>` |
 | `lights`, `fans`, `media_players`, `climate` | controls (Controls tab) |
-| `telemetry_sensors`, `safety_sensors`, `persons` | `sensor.*` values, smoke/CO/leak `binary_sensor.*`, `person.*` presence |
+| `telemetry_sensors`, `safety_sensors` | `sensor.*` values, smoke/CO/leak `binary_sensor.*` |
+| `persons` | `person.*` presence in the title bar on every view: avatar (the person's HA picture, proxied by the BFF, else initials), short name (`label`, else the first word of the friendly name) and Home / Away / zone |
 | `homeInfo` | optional extra status tiles (any domain) |
 
 Environment: `HA_URL`, `HA_TOKEN`, `CONFIG_PATH`, `PORT` (8099), `WEB_DIST`,
-`PERF_MODE`, `DEMO=1`.
+`PERF_MODE`, `DEMO=1`, `LOCKS_CONTROLS` (overrides `locks_controls`).
 
 ## Kiosk
 

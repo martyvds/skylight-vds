@@ -137,7 +137,7 @@ dropped and retried.
 
 | Route | Notes |
 |---|---|
-| `GET /api/health` | `{ ok, demo, mode, haConnected, version, uptimeSeconds }` |
+| `GET /api/health` | `{ ok, demo, mode, haConnected, version, uptimeSeconds }`; `version` is read from `apps/server/package.json` (fallback: `BUILD_VERSION` env) |
 | `GET /api/config` | UI-safe config only (no URLs, no tokens) |
 | `GET /api/weather` | current + raw `forecast` + per-date `daily`, `forecastType`, `timeZone` |
 | `GET /api/calendar` | merged, color-coded, sorted events (with `location`, `description`) for today + `calendarDays`, or for `?start=&end=` (max 42 days, else `400`); partial failures in `errors`; `calendars` used |
@@ -146,6 +146,8 @@ dropped and retried.
 | `GET /api/cameras/:id` | configured camera `id`, else full entity id, else entity object id; configured cameras only |
 | `GET /api/helpers` | `{ entities, helpers }`: helper entity ids + values (`dinner_tonight`, `family_note`, `night_dim`, `kiosk_screensaver`, `active_view`) |
 | `GET /api/home-info` | `items` (homeInfo), `garage { covers, obstruction_sensors }`, `locks`, `telemetry_sensors`, `safety_sensors`, `persons`, `helpers`, `cameras` |
+| `GET /api/persons` | header presence: `persons[] { entity_id, label (short name), name, state, home, available, display (Home / Away / zone / Unknown), picture (version token or null) }` |
+| `GET /api/persons/:id/picture` | avatar proxy (configured `person.*` only, by entity id or object id; see Security) |
 | `GET /api/controls` | `scenes`, `lights`, `fans`, `media_players`, `climate`, `covers`, `locks`, `obstruction_sensors` |
 | `POST /api/ha/service` | allowlisted service proxy (see Security) |
 | `WS /ws` | `snapshot` then `state` messages, configured entities only |
@@ -310,6 +312,7 @@ helpers:                           # every key optional (string entity id)
 # garage & locks
 covers:              [ { entity_id: cover.garage_door, label: Garage Door } ]
 locks:               [ { entity_id: lock.front_door,   label: Front Door } ]
+locks_controls: true               # lock / confirmed unlock from the tablet (default true)
 obstruction_sensors: [ { entity_id: binary_sensor.garage_door_obstruction } ]
 
 cameras:                           # [{ id, entity_id: camera.*, label, refreshSeconds? }]
@@ -325,7 +328,7 @@ media_players:     [ { entity_id: media_player.living_room } ]
 climate:           [ { entity_id: climate.main_floor } ]   # or a single entity: climate.main_floor
 telemetry_sensors: [ { entity_id: sensor.outdoor_temperature, label: Outside } ]
 safety_sensors:    [ { entity_id: binary_sensor.smoke_detector, label: Smoke } ]
-persons:           [ { entity_id: person.parent_1, label: Parent 1 } ]
+persons:           [ { entity_id: person.parent_1, label: Parent 1 } ]   # label optional: first word of friendly_name
 
 homeInfo: []                       # optional extra status tiles, any domain
 ```
@@ -345,7 +348,9 @@ Notes:
   Home/Away/zone.
 - Helper values are `null` in the API when not configured, empty, `unknown`
   or `unavailable`. `active_view` is `null` unless it's one of the five options.
-- `entity_picture` and other attribute URLs are never forwarded to the browser.
+- `entity_picture` and other attribute URLs are never forwarded to the browser
+  (also stripped from `/ws` states). Person avatars go through
+  `GET /api/persons/:id/picture`; the browser only gets a version token.
 
 ## Security
 
@@ -362,7 +367,7 @@ Notes:
   | `fan` | `turn_on`, `turn_off`, `toggle` | `percentage` (turn_on) |
   | `switch` | `turn_on`, `turn_off`, `toggle` | none |
   | `cover` | `open_cover`, `close_cover`, `stop_cover` | none |
-  | `lock` | `lock`, `unlock` | none |
+  | `lock` | `lock`, `unlock` | none; only entities in `locks` (not `homeInfo`), only with `locks_controls: true`, and `unlock` needs `"confirm": true` at the top level of the request body |
   | `climate` | `set_temperature`, `set_hvac_mode` | `temperature`, `target_temp_low/high`, `hvac_mode` |
   | `media_player` | `media_play`, `media_pause`, `media_play_pause`, `volume_set`, `volume_up`, `volume_down`, `volume_mute` | `volume_level`, `is_volume_muted` |
   | `input_boolean` | `turn_on`, `turn_off`, `toggle` | none; only the `night_dim` / `kiosk_screensaver` helpers (or a `homeInfo` entry) |
@@ -371,10 +376,27 @@ Notes:
 
   Every target entity must also be configured and belong to the service's
   domain. All other data keys (including `area_id`/`device_id`/`label_id`/
-  `floor_id`) are dropped. Anything else gets `403`. `input_text` is read-only.
+  `floor_id`) are dropped. Anything else gets `403` and a `[security] service
+  call rejected` log line. `input_text` is read-only.
+- **Locks.** The UI locks with one tap. Unlocking opens a confirmation
+  ("Unlock Front Door?", Cancel / Unlock, auto-cancel after 10 s) on every
+  view that can unlock (Home card, Controls), then sends `confirm: true`.
+  Unavailable / unknown / jammed / transitional locks can't be tapped; after
+  a call the tile shows Locking…/Unlocking… until HA reports the new state
+  (30 s timeout → error). Logic: `apps/web/src/lib/lockControl.ts`.
+- **Person pictures.** `GET /api/persons/:id/picture` only serves configured
+  `person.*` entities and only fetches what that entity's own
+  `entity_picture` points to (`apps/server/src/picture.ts`): HA paths
+  (`/api/…`, `/local/…`) are fetched from HA with the BFF token; absolute
+  `http(s)` URLs get the token only if they are on HA's own origin and path,
+  others are fetched without credentials. Protocol-relative URLs, `data:`,
+  `file:`, dot segments, backslashes and URL credentials are refused.
+  Redirects are not followed, only JPEG/PNG/WebP/GIF (no SVG) up to 2 MB
+  are accepted, with a 10 s timeout, `nosniff` and a 10-minute cache.
 - **To-do toggles** only work on configured `todo.*` lists. **Camera
   snapshots** only work for configured cameras.
-- **`/ws`** forwards only configured entities' `state_changed` events: every
+- **`/ws`** accepts nothing from browsers except `ping` (there is no service
+  path over the socket) and forwards only configured entities' `state_changed` events: every
   category above plus the helper entities (and, with `calendars_auto`, the
   discovered non-excluded `calendar.*` entities, which are read-only).
 - **Direct port 8099** has no authentication by design, because the kiosk can't

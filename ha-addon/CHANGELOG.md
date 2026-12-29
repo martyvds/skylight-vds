@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.1.5
+
+### Added
+
+- **Who's home in the title bar**, on every tab: each person's Home
+  Assistant picture (or initials), a short name and where they are. A green
+  ring and green text mean home; a zone name such as "Work" is shown in
+  blue and "Away" in light gray. Names like "Parent 1" are shown in full,
+  for up to five people. Without a `label` the first word of the person's name
+  is used. Pictures are loaded through the add-on, so the tablet needs no
+  Home Assistant login. The row of people on the Home card was removed.
+- **Door locks on the Home card**, next to the garage door: Locked,
+  Unlocked, Jammed or Unavailable, with clear icons and colors.
+- **Lock and unlock from the tablet.** New option `locks_controls` (on by
+  default). Tap a lock to lock it. Unlocking always asks first ("Unlock
+  Front Door?") and cancels itself after about 10 seconds, on the Home card
+  and on the Controls tab. Jammed or unavailable locks can't be tapped. Set
+  `locks_controls: false` to make locks display-only; the add-on then
+  refuses lock and unlock requests.
+
+### Changed
+
+- The title bar is a little taller, and the dinner and note chips are
+  labeled again ("Dinner tonight", "Note") above their text.
+- Only locks listed under `locks` can be locked or unlocked from the
+  dashboard, and an unlock must come from the confirmation step.
+  Refused requests are written to the add-on log.
+
+### Fixed
+
+- The health check reported version 0.1.3. It now always reports the
+  installed version.
+
 ## 0.1.4
 
 ### Fixed

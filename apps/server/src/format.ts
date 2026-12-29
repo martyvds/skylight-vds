@@ -1,4 +1,5 @@
-import { ACTIVE_VIEW_OPTIONS, type DashboardConfig, type LabeledEntity } from './config.js';
+import { ACTIVE_VIEW_OPTIONS, objectIdLabel, type DashboardConfig, type LabeledEntity, type PersonEntity } from './config.js';
+import { pictureVersion } from './picture.js';
 import type { HaCalendarEvent, HaForecast, HaState, HaTodoItem } from './ha/types.js';
 
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
@@ -134,15 +135,52 @@ export function formatHomeInfoItem(cfg: LabeledEntity, s: HaState | null, kind: 
 
 export interface PersonOut {
   entity_id: string;
+  /** Short name for the header: configured label, else the first word of friendly_name. */
   label: string;
+  /** Full name (friendly_name, else the label) for tooltips / accessibility. */
+  name: string;
   state: string;
   home: boolean;
+  /** false when HA reports unknown / unavailable (or the entity is missing). */
+  available: boolean;
+  /** "Home", "Away", a zone name like "Work", or "Unknown". */
   display: string;
+  /**
+   * Cache-busting token for GET /api/persons/:entityId/picture, or null when
+   * the person has no entity_picture (the UI shows initials).
+   */
+  picture: string | null;
 }
 
-export function formatPerson(cfg: LabeledEntity, s: HaState | null): PersonOut {
-  const it = formatHomeInfoItem(cfg, s);
-  return { entity_id: cfg.entity_id, label: cfg.label, state: it.state, home: it.state === 'home', display: it.display };
+/** Short display name: the configured label, else the first word of the friendly name. */
+export function personShortName(cfg: { entity_id: string; configuredLabel?: string | null }, s: HaState | null): string {
+  if (cfg.configuredLabel) return cfg.configuredLabel;
+  const fn = str(s?.attributes.friendly_name)?.trim();
+  if (fn) return fn.split(/\s+/)[0]!;
+  return objectIdLabel(cfg.entity_id);
+}
+
+export function formatPerson(cfg: PersonEntity | LabeledEntity, s: HaState | null): PersonOut {
+  const configuredLabel = 'configuredLabel' in cfg ? cfg.configuredLabel : cfg.label;
+  const label = personShortName({ entity_id: cfg.entity_id, configuredLabel }, s);
+  const fn = str(s?.attributes.friendly_name)?.trim();
+  const state = s?.state ?? 'unavailable';
+  const available = s !== null && !DEAD.has(state);
+  let display: string;
+  if (!available) display = 'Unknown';
+  else if (state === 'home') display = 'Home';
+  else if (state === 'not_home') display = 'Away';
+  else display = state; // HA reports the zone's name, e.g. "Work"
+  return {
+    entity_id: cfg.entity_id,
+    label,
+    name: fn || configuredLabel || label,
+    state,
+    home: state === 'home',
+    available,
+    display,
+    picture: pictureVersion(s?.attributes.entity_picture),
+  };
 }
 
 /* ------------------------------- helpers ------------------------------- */

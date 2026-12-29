@@ -3,6 +3,61 @@
 All notable changes to this project. The Home Assistant add-on changelog
 shown in the HA UI lives in [`ha-addon/CHANGELOG.md`](ha-addon/CHANGELOG.md).
 
+## 0.1.5
+
+- **Presence in the title bar.** New `components/Presence.tsx` in `Header`,
+  shown on every view next to the title: avatar, short name and Home / Away /
+  zone for each `persons` entry. Home = green ring + dot and green status;
+  in a zone = sky-blue zone name; away = slightly dimmed (grayscale picture)
+  with a light-gray "Away". 1–2 people sit in a row (36px avatar, 15/13px
+  text); 3–5 are stacked (30px avatar over a 13px name over a 12px place),
+  each item as wide as its name, so ~8-character first names and labels like
+  "Parent 1" are not truncated. More collapse into "+N"; none renders
+  nothing. The duplicate row on the Home card is gone.
+- Header is 76px tall (was 64px) so every presence item sits fully inside it
+  with a ≥6px margin. The dinner / note chips show a small "Dinner tonight" /
+  "Note" label over the value and share the space by content.
+- Short names: the configured `label`, else the first word of the person's
+  `friendly_name` (production `persons` usually have no labels), else the
+  object id. `PersonEntity.configuredLabel` tracks whether a label was set.
+- BFF: `GET /api/persons` (`label`, `name`, `state`, `home`, `available`,
+  `display`, `picture` version token) and `GET /api/persons/:id/picture`, an
+  avatar proxy for configured `person.*` entities only. `apps/server/src/picture.ts`
+  resolves the entity's own `entity_picture`: HA paths are fetched from HA
+  with the token, absolute URLs only get the token on HA's own origin/path,
+  everything else (protocol-relative, `data:`, `file:`, dot segments, URL
+  credentials, …) is refused. No redirects, JPEG/PNG/WebP/GIF only, 2 MB cap
+  (checked while streaming), 10 s timeout, `nosniff`, 10-minute cache.
+  `HaClient.getEntityPicture` added (the demo client serves a generated PNG).
+- `/ws` strips `entity_picture` from streamed states (it can carry HA access
+  tokens for camera / media player proxies).
+- **Lock tiles on the Home card**, next to the garage door: Locked (green),
+  Unlocked (amber), Jammed (red), Unavailable (dimmed), Locking…/Unlocking…
+  (blue). No tiles when `locks` is empty. Demo has Front / Back / Patio Door
+  (locked / unlocked / unavailable), with a short transitional state.
+- **Lock controls.** New option `locks_controls` (bool, default `true`;
+  env override `LOCKS_CONTROLS`), exposed to the UI as `locksControls`.
+  Lock is one tap; unlock opens a confirmation modal ("Unlock Front Door?",
+  64px Cancel / Unlock, auto-cancel after 10 s) on the Home card and the
+  Controls view (replacing the old two-tap confirm for locks). Unavailable /
+  unknown / jammed locks are disabled; a pending state lasts until HA reports
+  the new state (30 s timeout → error). Flow in `apps/web/src/lib/lockControl.ts`
+  (`LockController`, `lockView`), UI in `apps/web/src/widgets/locks.tsx`.
+- **Allowlist.** `lock.lock` / `lock.unlock` only for entities in `locks`
+  (a lock that is only a `homeInfo` tile is no longer controllable), only
+  with `locks_controls: true`, and `lock.unlock` needs `"confirm": true` in
+  the request body. Every rejected service call is logged as
+  `[security] service call rejected …`. `/ws` still has no service path.
+- **Health version.** `/api/health` read a hardcoded `0.1.3`; it now reads
+  `apps/server/package.json` (fallback: `BUILD_VERSION`, which the Dockerfile
+  now also sets as an env var). A test checks it against
+  `ha-addon/config.yaml` and every package / lockfile version.
+- Tests: header presence (home / away / zone / no picture / unlabeled short
+  name / 0–7 people), lock tile states, the lock flow (single-tap lock,
+  confirm, cancel, auto-cancel, disabled states, timeout, failures),
+  `locks_controls` allowlist, `confirm` flag, `/ws` service attempts, the
+  picture proxy allowlist and SSRF guard, and the version.
+
 ## 0.1.4
 
 - Fix: opening the dashboard on a specific view (`?view=calendar`, the
