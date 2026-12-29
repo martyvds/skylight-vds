@@ -12,6 +12,8 @@ interface CalendarLegendProps {
    * `start`: left-aligned wrapping row (Home card); "Show all" goes last.
    */
   align?: 'start' | 'end';
+  /** Render the "Show all" chip while anything is hidden (default true). */
+  showAllChip?: boolean;
   className?: string;
 }
 
@@ -20,9 +22,17 @@ interface CalendarLegendProps {
  * Each button is a >= 48x48px touch target around a smaller visual pill, so
  * six calendars plus "Show all" still fit one header row at 1280px.
  */
-export function CalendarLegend({ calendars, hidden, onToggle, onShowAll, align = 'end', className = '' }: CalendarLegendProps) {
+export function CalendarLegend({
+  calendars,
+  hidden,
+  onToggle,
+  onShowAll,
+  align = 'end',
+  showAllChip = true,
+  className = '',
+}: CalendarLegendProps) {
   const anyHidden = calendars.some((c) => hidden.includes(c.entity_id));
-  const showAll = anyHidden ? (
+  const showAll = anyHidden && showAllChip ? (
     <button
       key="__show_all"
       type="button"

@@ -27,6 +27,8 @@ export interface UiConfig {
   /** calendars_auto: the list may grow; prefer CalendarData.calendars when present. */
   calendarsAuto: boolean;
   calendarDays: number;
+  /** Calendar view: minutes idle before the date resets to today (0 = off). Optional for older cached payloads. */
+  calendarIdleResetMinutes?: number;
   todos: Array<LabeledEntity & { person: string | null }>;
   scenes: LabeledEntity[];
   /** Helper entity ids (null = not configured). */
@@ -100,10 +102,14 @@ export interface CalendarEvent {
   end: string;
   allDay: boolean;
   location: string | null;
+  /** Optional for older cached payloads. */
+  description?: string | null;
 }
 
+/** GET /api/calendar, optionally ?start=&end= (ISO, at most 42 days). */
 export interface CalendarData {
   demo: boolean;
+  /** Range actually fetched (ISO). */
   start: string;
   end: string;
   events: CalendarEvent[];

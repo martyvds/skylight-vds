@@ -27,6 +27,18 @@ interface Options<T> {
   enabled?: boolean;
 }
 
+interface State<T> {
+  path: string;
+  data: T | null;
+  updatedAt: number | null;
+  status: ResourceStatus;
+}
+
+function initialState<T>(path: string): State<T> {
+  const cached = readCache<T>(path);
+  return { path, data: cached?.data ?? null, updatedAt: cached?.savedAt ?? null, status: cached ? 'stale' : 'loading' };
+}
+
 /**
  * Fetch a BFF resource with stale-while-revalidate semantics backed by
  * localStorage: cached data renders instantly (marked stale), and keeps
@@ -34,10 +46,16 @@ interface Options<T> {
  */
 export function useResource<T>(path: string, opts: Options<T> = {}): Resource<T> {
   const { intervalMs = 60_000, entities = [], fallback, enabled = true } = opts;
-  const cached = useRef(readCache<T>(path));
-  const [data, setData] = useState<T | null>(cached.current?.data ?? null);
-  const [updatedAt, setUpdatedAt] = useState<number | null>(cached.current?.savedAt ?? null);
-  const [status, setStatus] = useState<ResourceStatus>(cached.current ? 'stale' : 'loading');
+  const [state, setState] = useState(() => initialState<T>(path));
+  // The path changed (e.g. the Calendar view moved to another range): show
+  // that path's cache (or nothing) right away instead of the old path's data.
+  // Adjusting state during render avoids one frame of mismatched data.
+  let current = state;
+  if (state.path !== path) {
+    current = initialState<T>(path);
+    setState(current);
+  }
+  const { data, updatedAt, status } = current;
   const [error, setError] = useState<string | null>(null);
   const inflight = useRef(0);
   const fallbackRef = useRef(fallback);
@@ -52,9 +70,7 @@ export function useResource<T>(path: string, opts: Options<T> = {}): Resource<T>
       const fresh = await api.get<T>(path);
       if (ticket !== inflight.current) return; // a newer request superseded this one
       const now = Date.now();
-      setData(fresh);
-      setUpdatedAt(now);
-      setStatus('live');
+      setState({ path, data: fresh, updatedAt: now, status: 'live' });
       setError(null);
       writeCache(path, fresh, undefined, now);
       reportFetch(true);
@@ -63,11 +79,14 @@ export function useResource<T>(path: string, opts: Options<T> = {}): Resource<T>
       const msg = err instanceof Error ? err.message : String(err);
       setError(msg);
       reportFetch(false);
-      if (dataRef.current === null && fallbackRef.current) {
-        setData(fallbackRef.current());
-        setUpdatedAt(Date.now());
-      }
-      setStatus('offline');
+      const fb = dataRef.current === null && fallbackRef.current ? fallbackRef.current() : null;
+      setState((s) =>
+        s.path !== path
+          ? s
+          : fb !== null
+            ? { path, data: fb, updatedAt: Date.now(), status: 'offline' }
+            : { ...s, status: 'offline' },
+      );
     }
   }, [path, enabled]);
 
@@ -89,11 +108,11 @@ export function useResource<T>(path: string, opts: Options<T> = {}): Resource<T>
 
   const mutate = useCallback(
     (updater: (prev: T) => T) => {
-      setData((prev) => {
-        if (prev === null) return prev;
-        const next = updater(prev);
+      setState((s) => {
+        if (s.data === null || s.path !== path) return s;
+        const next = updater(s.data);
         writeCache(path, next);
-        return next;
+        return { ...s, data: next };
       });
     },
     [path],

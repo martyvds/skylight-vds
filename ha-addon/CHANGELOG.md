@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.1.3
+
+### Added
+
+- **New Calendar toolbar.** One row across the top of the Calendar tab, like
+  the Skylight app: **Week ▾** (switch between Day, Week and Month),
+  **Filter**, then **<**, **Today** and **>**, with the dates shown next to
+  them. The arrows move by a day, a week or a month.
+- **Filter.** The calendar toggle chips moved into the Filter menu, with a
+  **Show all** button. A badge on Filter shows how many calendars are hidden.
+  The selection is still saved on the device and shared with the Home card.
+- **Day view.** One day with its weather (icon, high/low, rain chance),
+  all-day events on top and a detailed list with times, calendar, location
+  and notes.
+- **Month view.** A month grid with colored event chips, "+N more" on busy
+  days and the forecast for the coming days. Tap any day to open it.
+- The chosen view is remembered. After 5 minutes without a touch the
+  calendar goes back to today (and closes any open menu). Change this with
+  the new **`calendar_idle_reset_minutes`** option; `0` turns it off.
+
+### Changed
+
+- Week view starts on Sunday.
+- Event locations and descriptions from Home Assistant are now shown.
+
+### Fixed
+
+- The add-on image label `io.hass.version` now matches the released version
+  (it said `0.1.0`).
+
 ## 0.1.2
 
 ### Added

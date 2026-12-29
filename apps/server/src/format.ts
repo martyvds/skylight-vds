@@ -35,6 +35,7 @@ export interface CalendarEventOut {
   end: string;
   allDay: boolean;
   location: string | null;
+  description: string | null;
 }
 
 export function formatCalendarEvent(
@@ -52,8 +53,14 @@ export function formatCalendarEvent(
     start: ev.start.dateTime ?? ev.start.date ?? '',
     end: ev.end.dateTime ?? ev.end.date ?? '',
     allDay,
-    location: ev.location ?? null,
+    location: nonBlank(ev.location),
+    description: nonBlank(ev.description),
   };
+}
+
+/** Trimmed string, or null for missing / blank / non-string values. */
+function nonBlank(v: unknown): string | null {
+  return typeof v === 'string' && v.trim() !== '' ? v.trim() : null;
 }
 
 export function sortEvents(events: CalendarEventOut[]): CalendarEventOut[] {

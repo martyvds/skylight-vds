@@ -228,64 +228,39 @@ export class DemoHaClient implements HaClient {
     return periods;
   }
 
+  /**
+   * Demo events for any range: a recurring weekly schedule (past and
+   * future), so the Month view looks realistic. Saturdays are busy (more
+   * events than a month cell fits, i.e. "+N more"), some events have a
+   * location and description, and there is a 3-day all-day event mid-month.
+   */
   async getCalendarEvents(entityId: string, start: Date, end: Date): Promise<HaCalendarEvent[]> {
-    const templates: Record<string, Array<[number, number, number, string, string?]>> = {
-      family: [
-        [0, 18, 1.5, 'Family dinner'],
-        [2, -1, 0, 'Trash & recycling day'],
-        [5, 10, 2, 'Weekend outing', 'Park'],
-      ],
-      parent_1: [
-        [0, 9, 1, 'Team standup'],
-        [1, 13, 1, 'Dentist appointment'],
-        [3, 7, 1, 'Morning run'],
-      ],
-      kid_1: [
-        [0, 16, 1, 'Soccer practice', 'Field 2'],
-        [2, 15.5, 1, 'Piano lesson'],
-        [4, -1, 0, 'Field trip'],
-      ],
-      kid_2: [
-        [1, 16, 1, 'Swim class'],
-        [3, 15, 1.5, 'Art club'],
-        [6, 11, 2, 'Birthday party'],
-      ],
-      school: [
-        [1, -1, 0, 'Picture day'],
-        [4, 18, 1, 'Parent-teacher night'],
-      ],
-      holidays: [[5, -1, 0, 'Public holiday']],
-    };
     const objectId = entityId.split('.')[1] ?? '';
-    const key = Object.keys(templates).find((k) => objectId.includes(k)) ?? 'family';
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    const key = Object.keys(DEMO_SCHEDULE).find((k) => objectId.includes(k)) ?? 'family';
+    const rules = DEMO_SCHEDULE[key]!;
     const events: HaCalendarEvent[] = [];
-    for (const [dayOffset, hour, durationH, summary, location] of templates[key]!) {
-      const s = new Date(today);
-      s.setDate(s.getDate() + dayOffset);
-      if (hour < 0) {
-        const e = new Date(s);
-        e.setDate(e.getDate() + 1);
-        events.push({
-          summary,
-          start: { date: ymd(s) },
-          end: { date: ymd(e) },
-          uid: `${entityId}-${dayOffset}`,
-          location: location ?? null,
-        });
-        continue;
+    // Start a day early so multi-day events that began before `start` show.
+    const day = new Date(start);
+    day.setHours(0, 0, 0, 0);
+    day.setDate(day.getDate() - 3);
+    for (; day < end; day.setDate(day.getDate() + 1)) {
+      for (const r of rules) {
+        if (!r.when(day)) continue;
+        const uid = `${entityId}-${r.summary.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${ymd(day)}`;
+        const extra = { uid, location: r.location ?? null, description: r.description ?? null };
+        if (r.hour === undefined) {
+          const e = new Date(day);
+          e.setDate(e.getDate() + (r.days ?? 1));
+          if (e <= start) continue;
+          events.push({ summary: r.summary, start: { date: ymd(day) }, end: { date: ymd(e) }, ...extra });
+          continue;
+        }
+        const s = new Date(day);
+        s.setMinutes(Math.round(r.hour * 60));
+        const e = new Date(s.getTime() + (r.hours ?? 1) * 3600_000);
+        if (e <= start || s >= end) continue;
+        events.push({ summary: r.summary, start: { dateTime: s.toISOString() }, end: { dateTime: e.toISOString() }, ...extra });
       }
-      s.setMinutes(Math.round(hour * 60));
-      const e = new Date(s.getTime() + durationH * 3600_000);
-      if (e < start || s > end) continue;
-      events.push({
-        summary,
-        start: { dateTime: s.toISOString() },
-        end: { dateTime: e.toISOString() },
-        uid: `${entityId}-${dayOffset}`,
-        location: location ?? null,
-      });
     }
     return events;
   }
@@ -366,6 +341,58 @@ export class DemoHaClient implements HaClient {
     this.listeners.clear();
   }
 }
+
+interface DemoRule {
+  when: (day: Date) => boolean;
+  summary: string;
+  /** Local start hour (fractions allowed); undefined = all-day. */
+  hour?: number;
+  /** Duration of a timed event in hours (default 1). */
+  hours?: number;
+  /** Length of an all-day event in days (default 1). */
+  days?: number;
+  location?: string;
+  description?: string;
+}
+
+const dow = (...days: number[]) => (d: Date) => days.includes(d.getDay());
+const weekdays = dow(1, 2, 3, 4, 5);
+/** Every other week (by days since the epoch), so months differ a little. */
+const evenWeek = (d: Date) => Math.floor(Math.floor(d.getTime() / 86_400_000 + 4) / 7) % 2 === 0;
+
+/** Weekly demo schedule per calendar (matched by object id substring). */
+const DEMO_SCHEDULE: Record<string, DemoRule[]> = {
+  family: [
+    { when: dow(0), summary: 'Family dinner', hour: 17.5, hours: 1.5, location: 'Home', description: 'Pasta night. Kids set the table.' },
+    { when: dow(2), summary: 'Trash & recycling day' },
+    { when: dow(6), summary: 'Weekend outing', hour: 10, hours: 2, location: 'City park', description: 'Bring water bottles and sunscreen.' },
+    { when: (d) => d.getDate() === 12, summary: 'Grandparents visiting', days: 3, location: 'Home' },
+    { when: (d) => d.getDate() === 1, summary: 'Pay bills', hour: 19, hours: 0.5 },
+  ],
+  parent_1: [
+    { when: weekdays, summary: 'Team standup', hour: 9, hours: 0.5, location: 'Video call' },
+    { when: dow(4), summary: 'Morning run', hour: 6.5, hours: 0.75 },
+    { when: (d) => d.getDate() === 15, summary: 'Dentist appointment', hour: 13, location: 'Main St Dental', description: 'Bring the insurance card.' },
+    { when: dow(6), summary: 'Grocery run', hour: 8.5, hours: 1, location: 'Market' },
+  ],
+  kid_1: [
+    { when: dow(2, 4), summary: 'Soccer practice', hour: 16, hours: 1.5, location: 'Field 2', description: 'Shin guards and cleats.' },
+    { when: dow(3), summary: 'Piano lesson', hour: 15.5, hours: 0.75 },
+    { when: dow(6), summary: 'Soccer game', hour: 9, hours: 1.5, location: 'Field 1' },
+  ],
+  kid_2: [
+    { when: dow(1), summary: 'Swim class', hour: 16, location: 'Community pool' },
+    { when: dow(4), summary: 'Art club', hour: 15, hours: 1.5 },
+    { when: (d) => d.getDay() === 6 && evenWeek(d), summary: 'Birthday party', hour: 13, hours: 2, location: 'Party place', description: 'Gift is in the hall closet.' },
+    { when: (d) => d.getDay() === 6 && !evenWeek(d), summary: 'Playdate', hour: 14, hours: 2 },
+  ],
+  school: [
+    { when: (d) => d.getDay() === 5 && d.getDate() <= 7, summary: 'Early dismissal' },
+    { when: (d) => d.getDay() === 3 && d.getDate() >= 15 && d.getDate() <= 21, summary: 'Parent-teacher night', hour: 18, location: 'School library' },
+    { when: (d) => d.getDay() === 1 && d.getDate() <= 7, summary: 'Picture day' },
+  ],
+  holidays: [{ when: (d) => d.getMonth() === 0 && d.getDate() === 1, summary: 'New Year’s Day' }],
+};
 
 /** Calendar entities the demo "HA" has beyond the configured ones. */
 export const DEMO_EXTRA_CALENDARS: ReadonlyArray<[string, string]> = [

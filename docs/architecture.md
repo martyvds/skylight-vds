@@ -95,8 +95,9 @@ dropped and retried.
 - daily: one entry per date. Entries stamped exactly at UTC midnight keep
   their UTC date, so they don't slip to the previous evening in negative-offset
   zones. hourly: per-date max/min, max precipitation, most common daytime condition.
-- The Calendar tab shows `daily` in each day column header. Days beyond the
-  forecast keep the same header height with a faint placeholder.
+- The Calendar tab shows `daily` in each Week column header, in the Day
+  view's side panel and as a small icon + high/low in Month cells. Days
+  beyond the forecast keep the same header height with a faint placeholder.
 
 ### Calendars
 
@@ -111,7 +112,16 @@ dropped and retried.
   refresh without a restart. If HA states can't be read, the last good list
   (or the explicit list) is used. `GET /api/calendar` also returns the
   `calendars` it used, and the legends read that instead of the boot-time config.
-- Legend chips toggle calendar visibility (frontend only). The hidden set is
+- **Range requests.** `GET /api/calendar?start=&end=` fetches exactly that
+  range from HA (`/api/calendars/:entity?start=&end=`). Bounds are
+  `YYYY-MM-DD` (server-local midnight) or ISO date-times with an offset; both
+  are required together, `end > start`, and the span is at most 42 days
+  (+1 h slack for a DST change), i.e. a 6-week month grid. Anything else is a
+  `400` before HA is called (`apps/server/src/calendarRange.ts`). With no
+  params the old window (today + `calendarDays`) is used, which the Home card
+  relies on. Events carry `location` and `description` (`null` when blank).
+- Calendar toggles (frontend only): the Calendar view's **Filter** popover and
+  the Home card's legend chips toggle calendar visibility. The hidden set is
   device-local: a JSON array of entity ids in `localStorage`
   (`skylight.hiddenCalendars`), shared by the Home card and the Calendar view
   through `CalendarFilterProvider` (`apps/web/src/lib/calendarFilter.tsx`).
@@ -130,7 +140,7 @@ dropped and retried.
 | `GET /api/health` | `{ ok, demo, mode, haConnected, version, uptimeSeconds }` |
 | `GET /api/config` | UI-safe config only (no URLs, no tokens) |
 | `GET /api/weather` | current + raw `forecast` + per-date `daily`, `forecastType`, `timeZone` |
-| `GET /api/calendar` | merged, color-coded, sorted events for `calendarDays`; partial failures in `errors`; `calendars` used |
+| `GET /api/calendar` | merged, color-coded, sorted events (with `location`, `description`) for today + `calendarDays`, or for `?start=&end=` (max 42 days, else `400`); partial failures in `errors`; `calendars` used |
 | `GET /api/todos` | lists per configured `todo.*` entity |
 | `POST /api/todos/:entityId/toggle` | body `{ uid, completed }` or `{ uid, status }` |
 | `GET /api/cameras/:id` | configured camera `id`, else full entity id, else entity object id; configured cameras only |
@@ -149,7 +159,7 @@ dropped and retried.
   | Tab | View | Helper option |
   |---|---|---|
   | Home | `DashboardView` (v1 cards) | `Home` |
-  | Calendar | `CalendarView` (full-width 7-day week grid, per-day weather in the headers) | `Calendar` |
+  | Calendar | `CalendarView` (toolbar + Day / Week / Month, per-day weather) | `Calendar` |
   | Chores | `ChoresView` (all to-do lists side by side) | `Chores` |
   | Cameras | `CamerasView` (snapshot grid, tap to enlarge) | `Cameras` |
   | Controls | `ControlsView` (scenes, climate, lights, fans, garage, locks, media) | `Controls` |
@@ -170,7 +180,29 @@ dropped and retried.
   - `active_view` → the kiosk follows the helper whenever its value *changes*.
     Tapping a tab switches locally and calls `input_select.select_option` with
     the tab's option (3D is local only). `?view=` wins on page load.
-- `src/widgets/`: `weather`, `calendar` (agenda + week grid), `todos`
+- **Calendar view** (`views/CalendarView.tsx`, `components/CalendarToolbar.tsx`,
+  `widgets/calendarViews.tsx`, pure date math in `lib/calendarDates.ts`):
+  - One toolbar row: view picker (**Week ▾**: Day / Week / Month), **Filter**
+    (eye-slash; a badge counts hidden calendars; popover with the toggle
+    chips and *Show all*), then **< Today >** and the range label. No Timer
+    or Add Event. Popovers close on an outside tap or Escape.
+  - `<`/`>` step 1 day / 1 week / 1 month (month steps clamp to the last day,
+    Jan 31 → Feb 28). Weeks start on Sunday. All date math uses local
+    calendar days (`setDate`), never 24 h steps, so DST can't shift days.
+  - Week: 7 columns with per-day weather. Day: weather panel, all-day
+    events, then a time-ordered list with time range, calendar, location and
+    description. Month: a 4–6 week grid incl. dimmed days of adjacent months,
+    compact chips with "+N more", weather icon + high/low inside the
+    forecast range; tapping a day (also a Week header) opens Day view.
+  - Each view fetches only its range (`lib/calendarData.ts`), cached per
+    range in `localStorage` (the 8 most recent ranges are kept) and
+    refreshed every 5 min, on calendar entity changes and on visibility.
+  - The picked view is saved in `localStorage` (`skylight.calendarView`,
+    default `week`). After `calendar_idle_reset_minutes` (default 5, `0` =
+    off; `GET /api/config` → `calendarIdleResetMinutes`) without
+    pointer/touch/key input, the date returns to today, the picked view is
+    restored (after drilling into a day) and popovers close.
+- `src/widgets/`: `weather`, `calendar` (Home agenda card), `calendarViews` (Calendar tab bodies), `todos`
   (`useTodos` shared with Chores), `controls` (`useControls` + sections shared
   by the Home card and Controls view), `ha-controls`, `home-info`.
 - Garage open/close and unlock need a second tap to confirm.
@@ -233,7 +265,8 @@ weather:                           # exactly one weather.* entity (optional)
   entity_id: weather.home_nws
   forecast: twice_daily            # twice_daily (default) | daily | hourly; falls back automatically
 
-calendarDays: 7                    # look-ahead window
+calendarDays: 7                    # look-ahead window (Home card)
+calendar_idle_reset_minutes: 5     # Calendar tab: back to today after N idle minutes (0 = off)
 calendars_auto: false              # true: also show every other calendar.* in HA
 calendars_exclude: []              # calendar.* ids hidden in auto mode (explicit entries still show)
 calendars:                         # [{ entity_id: calendar.*, label, color }]

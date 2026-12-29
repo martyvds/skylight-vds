@@ -4,7 +4,7 @@ import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
 import { createApp } from '../src/app.js';
-import { normalizeConfig, type RuntimeConfig } from '../src/config.js';
+import { DEMO_DASHBOARD_RAW, normalizeConfig, type RuntimeConfig } from '../src/config.js';
 import { DemoHaClient } from '../src/ha/demo.js';
 import { HaError, type HaClient, type HaState, type StateChangeListener } from '../src/ha/types.js';
 import { attachLiveSocket } from '../src/ws.js';
@@ -147,6 +147,7 @@ describe('BFF routes (mocked HA)', () => {
     expect(res.body.widgets).toEqual({ weather: true, calendar: true, todos: true, controls: true, homeInfo: true, cameras: true });
     expect(res.body.helpers).toMatchObject({ night_dim: 'input_boolean.skylight_night_dim', active_view: 'input_select.skylight_active_view' });
     expect(res.body.activeViewOptions).toEqual(['Home', 'Calendar', 'Chores', 'Cameras', 'Controls']);
+    expect(res.body.calendarIdleResetMinutes).toBe(5);
     expect(res.body.cameras).toEqual([
       { id: 'front_door', entity_id: 'camera.front_door', label: 'Front Door', refreshSeconds: 10 },
       { id: 'yard', entity_id: 'camera.backyard_cam', label: 'Backyard', refreshSeconds: 10 },
@@ -222,6 +223,63 @@ describe('BFF routes (mocked HA)', () => {
     });
     const res = await request(app).get('/api/calendar').expect(200);
     expect(res.body.errors).toHaveLength(1);
+  });
+
+  it('GET /api/calendar passes event location and description through', async () => {
+    (ha.getCalendarEvents as ReturnType<typeof vi.fn>).mockImplementation(async () => [
+      {
+        summary: 'Practice',
+        start: { dateTime: '2030-01-02T16:00:00Z' },
+        end: { dateTime: '2030-01-02T17:00:00Z' },
+        uid: 'p',
+        location: ' Field 2 ',
+        description: 'Bring cleats',
+      },
+      { summary: 'Bare', start: { dateTime: '2030-01-02T18:00:00Z' }, end: { dateTime: '2030-01-02T19:00:00Z' }, description: '  ' },
+    ]);
+    const res = await request(app).get('/api/calendar').expect(200);
+    expect(res.body.events[0]).toMatchObject({ summary: 'Practice', location: 'Field 2', description: 'Bring cleats' });
+    expect(res.body.events[2]).toMatchObject({ summary: 'Bare', location: null, description: null });
+  });
+
+  it('GET /api/calendar without params keeps the default look-ahead window', async () => {
+    const res = await request(app).get('/api/calendar').expect(200);
+    const [, start, end] = (ha.getCalendarEvents as ReturnType<typeof vi.fn>).mock.calls[0] as [string, Date, Date];
+    expect(start.getHours()).toBe(0);
+    const days = Math.round((end.getTime() - start.getTime()) / 86_400_000);
+    expect(days).toBe(7);
+    expect(res.body.start).toBe(start.toISOString());
+    expect(res.body.end).toBe(end.toISOString());
+  });
+
+  it('GET /api/calendar?start=&end= fetches that range from HA', async () => {
+    const start = '2026-11-29T05:00:00.000Z';
+    const end = '2027-01-10T05:00:00.000Z'; // 6-week month grid
+    const res = await request(app).get('/api/calendar').query({ start, end }).expect(200);
+    expect(ha.getCalendarEvents).toHaveBeenCalledTimes(2);
+    for (const call of (ha.getCalendarEvents as ReturnType<typeof vi.fn>).mock.calls) {
+      expect((call[1] as Date).toISOString()).toBe(start);
+      expect((call[2] as Date).toISOString()).toBe(end);
+    }
+    expect(res.body).toMatchObject({ start, end });
+    expect(res.body.calendars).toHaveLength(2);
+  });
+
+  it('GET /api/calendar rejects invalid or too-long ranges with 400 before calling HA', async () => {
+    const bad: Array<Record<string, string>> = [
+      { start: '2026-12-27' },
+      { end: '2026-12-27' },
+      { start: 'yesterday', end: '2026-12-27' },
+      { start: '2026-12-28', end: '2026-12-27' },
+      { start: '2026-01-01', end: '2026-03-01' },
+      { start: '2026-02-30', end: '2026-03-05' },
+    ];
+    for (const q of bad) {
+      const res = await request(app).get('/api/calendar').query(q).expect(400);
+      expect(res.body.error, JSON.stringify(q)).toEqual(expect.any(String));
+    }
+    await request(app).get('/api/calendar?start=2026-12-01&start=2026-12-02&end=2026-12-10').expect(400);
+    expect(ha.getCalendarEvents).not.toHaveBeenCalled();
   });
 
   it('GET /api/todos', async () => {
@@ -583,6 +641,33 @@ describe('demo mode', () => {
     const demoApp = createApp({ config: { ...runtime(true), dashboard: d }, ha: new DemoHaClient(d) });
     const res = await request(demoApp).get('/api/calendar').expect(200);
     expect(res.body.calendars.map((c: { entity_id: string }) => c.entity_id)).toEqual(['calendar.family', 'calendar.school']);
+  });
+
+  it('demo calendars have events across several weeks, busy days, locations and descriptions', async () => {
+    const d = normalizeConfig(DEMO_DASHBOARD_RAW);
+    const demoApp = createApp({ config: { ...runtime(true), dashboard: d }, ha: new DemoHaClient(d) });
+    const now = new Date();
+    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 21);
+    const end = new Date(start);
+    end.setDate(end.getDate() + 42);
+    const res = await request(demoApp)
+      .get('/api/calendar')
+      .query({ start: start.toISOString(), end: end.toISOString() })
+      .expect(200);
+    const events = res.body.events as Array<{ start: string; allDay: boolean; location: string | null; description: string | null }>;
+    const t = (e: { start: string; allDay: boolean }) => (e.allDay ? new Date(`${e.start}T00:00:00`) : new Date(e.start)).getTime();
+    expect(events.some((e) => t(e) < now.getTime() - 7 * 86_400_000)).toBe(true);
+    expect(events.some((e) => t(e) > now.getTime() + 14 * 86_400_000)).toBe(true);
+    for (const e of events) expect(t(e)).toBeLessThan(end.getTime());
+    expect(events.some((e) => e.location)).toBe(true);
+    expect(events.some((e) => e.description)).toBe(true);
+    const perDay = new Map<string, number>();
+    for (const e of events) {
+      const d = new Date(t(e));
+      const k = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+      perDay.set(k, (perDay.get(k) ?? 0) + 1);
+    }
+    expect(Math.max(...perDay.values())).toBeGreaterThanOrEqual(4);
   });
 
   it('serves an SVG camera placeholder', async () => {

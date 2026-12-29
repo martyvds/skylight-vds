@@ -67,6 +67,8 @@ jobs:
           file: ha-addon/Dockerfile
           platforms: ${{ matrix.platform }}
           push: true
+          build-args: |
+            BUILD_VERSION=${{ steps.ver.outputs.version }}
           tags: ghcr.io/${{ steps.owner.outputs.name }}/skylight-dashboard-${{ matrix.arch }}:${{ steps.ver.outputs.version }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}

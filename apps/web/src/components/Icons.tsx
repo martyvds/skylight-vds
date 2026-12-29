@@ -207,6 +207,38 @@ export const GaugeIcon = (p: P) => (
 );
 
 /** Weather glyph keyed on HA condition strings. Static, colored fills. */
+export const EyeSlashIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M10.6 5.1A9.8 9.8 0 0 1 12 5c5 0 8.5 4.5 9.5 7a12 12 0 0 1-2.6 3.7M6.6 6.6A12.3 12.3 0 0 0 2.5 12c1 2.5 4.5 7 9.5 7a9.6 9.6 0 0 0 5.4-1.6" />
+    <path d="M9.9 9.9a3 3 0 0 0 4.2 4.2M3 3l18 18" />
+  </Svg>
+);
+
+export const ChevronLeftIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="m15 5-7 7 7 7" />
+  </Svg>
+);
+
+export const ChevronRightIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="m9 5 7 7-7 7" />
+  </Svg>
+);
+
+export const ChevronDownIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="m6 9 6 6 6-6" />
+  </Svg>
+);
+
+export const PinIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0C18.5 15.4 12 21 12 21z" />
+    <circle cx="12" cy="10" r="2.3" />
+  </Svg>
+);
+
 export function WeatherIcon({ condition, size = 48 }: { condition: string; size?: number }) {
   const sun = (
     <g>

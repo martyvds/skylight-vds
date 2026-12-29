@@ -15,6 +15,10 @@ COPY apps apps
 RUN npm run build
 
 FROM ${NODE_IMAGE} AS runtime
+# Add-on version for the io.hass.version label. CI passes the released
+# version (.github/workflows/addon-image.yml); local builds can pass
+# --build-arg BUILD_VERSION=x.y.z, else the label says "dev".
+ARG BUILD_VERSION=dev
 ENV NODE_ENV=production \
     PORT=8099 \
     HOST=0.0.0.0 \
@@ -32,7 +36,7 @@ RUN chmod +x /run.sh
 
 LABEL io.hass.type="addon" \
       io.hass.name="Skylight Dashboard" \
-      io.hass.version="0.1.0"
+      io.hass.version="${BUILD_VERSION}"
 
 EXPOSE 8099
 HEALTHCHECK --interval=60s --timeout=5s --start-period=20s \
