@@ -4,7 +4,8 @@
 # Multi-arch: docker buildx build --platform linux/amd64,linux/arm64 -f ha-addon/Dockerfile .
 ARG NODE_IMAGE=node:22-alpine
 
-FROM ${NODE_IMAGE} AS build
+# The compiled output is platform-independent JavaScript.
+FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS build
 WORKDIR /src
 COPY package.json package-lock.json tsconfig.base.json ./
 COPY apps/server/package.json apps/server/
