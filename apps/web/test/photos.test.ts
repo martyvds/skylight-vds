@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
-import { LazyLoader, swipeAction, SWIPE_MIN_PX, viewerReducer, type ObserverFactory } from '../src/lib/photos';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { loadNearbyThumbnails, startThumbnailFallback, swipeAction, SWIPE_MIN_PX, thumbnailLoading, thumbnailRetryUrl, viewerReducer } from '../src/lib/photos';
 
 describe('photo viewer navigation', () => {
   const closed = { index: null, count: 5 };
@@ -43,66 +43,111 @@ describe('swipe', () => {
   });
 });
 
-/** Mock IntersectionObserver: tests decide which elements intersect. */
-function mockObserver() {
-  let cb: Parameters<ObserverFactory>[0] = () => undefined;
-  const observed = new Set<Element>();
-  const factory: ObserverFactory = (c) => {
-    cb = c;
-    return {
-      observe: (el) => void observed.add(el),
-      unobserve: (el) => void observed.delete(el),
-      disconnect: () => observed.clear(),
-    };
-  };
-  return { factory, observed, fire: (entries: Array<{ target: Element; isIntersecting: boolean }>) => cb(entries) };
-}
-
-const el = (n: number) => ({ n }) as unknown as Element;
-
-describe('lazy thumbnails', () => {
-  it('loads only tiles near the viewport and unloads them again when scrolled away', () => {
-    const io = mockObserver();
-    const onChange = vi.fn();
-    const l = new LazyLoader(io.factory, onChange);
-    const els = Array.from({ length: 600 }, (_, i) => el(i));
-    els.forEach((e, i) => l.track(`p${i}`, e));
-    expect(io.observed.size).toBe(600);
-    expect(l.isNear('p0')).toBe(false); // nothing loads before the observer says so
-
-    io.fire(els.slice(0, 24).map((target) => ({ target, isIntersecting: true })));
-    expect(onChange).toHaveBeenLastCalledWith(new Set(els.slice(0, 24).map((_, i) => `p${i}`)));
-    expect(l.isNear('p23')).toBe(true);
-    expect(l.isNear('p24')).toBe(false);
-
-    // Scroll: first rows leave, next rows enter. Loaded set stays bounded.
-    io.fire([
-      ...els.slice(0, 12).map((target) => ({ target, isIntersecting: false })),
-      ...els.slice(24, 36).map((target) => ({ target, isIntersecting: true })),
-    ]);
-    const near = onChange.mock.calls.at(-1)![0] as Set<string>;
-    expect(near.size).toBe(24);
-    expect(near.has('p0')).toBe(false);
-    expect(near.has('p35')).toBe(true);
+describe('thumbnail loading and fallbacks', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
   });
 
-  it('does not report unchanged entries, untracks unmounted tiles, disposes', () => {
-    const io = mockObserver();
-    const onChange = vi.fn();
-    const l = new LazyLoader(io.factory, onChange);
-    const a = el(1);
-    l.track('a', a);
-    io.fire([{ target: a, isIntersecting: false }]);
-    expect(onChange).not.toHaveBeenCalled();
-    io.fire([{ target: a, isIntersecting: true }]);
-    expect(onChange).toHaveBeenCalledTimes(1);
-    l.track('a', null); // unmounted
-    expect(io.observed.has(a)).toBe(false);
-    expect(l.isNear('a')).toBe(false);
-    io.fire([{ target: el(99), isIntersecting: true }]); // unknown element
-    expect(onChange).toHaveBeenCalledTimes(2);
-    l.track('b', el(2));
-    l.dispose();
-    expect(io.observed.size).toBe(0);
+  function fixture(height = 600, count = 60) {
+    const listeners = new Map<string, () => void>();
+    const state = { scrollTop: 0 };
+    const images = Array.from({ length: count }, (_, i) => {
+      const row = Math.floor(i / 6);
+      return {
+        loading: thumbnailLoading(i, count) as string,
+        getAttribute() {
+          return this.loading;
+        },
+        setAttribute(_name: string, value: string) {
+          this.loading = value;
+        },
+        getBoundingClientRect() {
+          const top = row * 200 - state.scrollTop;
+          return { top, bottom: top + 200, width: height ? 200 : 0, height: height ? 200 : 0 };
+        },
+      };
+    });
+    const container = {
+      getBoundingClientRect: () => ({ top: 0, bottom: height, width: height ? 1200 : 0, height }),
+      querySelectorAll: () => images,
+      addEventListener: (k: string, f: () => void) => listeners.set(k, f),
+      removeEventListener: (k: string) => listeners.delete(k),
+    };
+    return { images, state, listeners, el: container as unknown as HTMLElement };
+  }
+
+  function stubWindow(f: ReturnType<typeof fixture>) {
+    vi.stubGlobal('IntersectionObserver', undefined);
+    vi.stubGlobal('window', {
+      addEventListener: (k: string, fn: () => void) => f.listeners.set('window:' + k, fn),
+      removeEventListener: (k: string) => f.listeners.delete('window:' + k),
+    });
+  }
+
+  it('loads a 16-photo album immediately and defers later tiles of a large album', () => {
+    expect(Array.from({ length: 16 }, (_, i) => thumbnailLoading(i, 16)).every((x) => x === 'eager')).toBe(true);
+    expect(thumbnailLoading(0, 500)).toBe('eager');
+    expect(thumbnailLoading(23, 500)).toBe('eager');
+    expect(thumbnailLoading(24, 500)).toBe('lazy');
+  });
+
+  it('retries a failed thumbnail only once, keeping the thumbnail size', () => {
+    expect(thumbnailRetryUrl('api/screensaver/photo/a?size=thumb', false)).toBe('api/screensaver/photo/a?size=thumb&retry=1');
+    expect(thumbnailRetryUrl('api/screensaver/photo/a', false)).toBe('api/screensaver/photo/a?retry=1');
+    expect(thumbnailRetryUrl('api/screensaver/photo/a?size=thumb', true)).toBeNull();
+  });
+
+  it('after 1.5 seconds promotes nearby thumbnails without any IntersectionObserver', () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    stubWindow(f);
+    const stop = startThumbnailFallback(f.el);
+    vi.advanceTimersByTime(1499);
+    expect(f.images[24]!.loading).toBe('lazy');
+    vi.advanceTimersByTime(1);
+    expect(f.images[24]!.loading).toBe('eager');
+    expect(f.images[59]!.loading).toBe('lazy');
+
+    // Scrolling the grid container itself loads the newly visible tiles.
+    f.state.scrollTop = 1400;
+    f.listeners.get('scroll')!();
+    vi.advanceTimersByTime(100);
+    expect(f.images[59]!.loading).toBe('eager');
+    stop();
+    expect(f.listeners.size).toBe(0);
+  });
+
+  it('works as a timed fallback when an observer exists but never reports', () => {
+    vi.useFakeTimers();
+    const observe = vi.fn();
+    const f = fixture();
+    stubWindow(f);
+    vi.stubGlobal('IntersectionObserver', class { observe = observe; });
+    const stop = startThumbnailFallback(f.el);
+    vi.advanceTimersByTime(1500);
+    expect(f.images[30]!.loading).toBe('eager');
+    expect(observe).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it('loads only the first screenful when the grid has no size yet', () => {
+    const f = fixture(0);
+    f.images[0]!.loading = 'lazy';
+    loadNearbyThumbnails(f.el);
+    expect(f.images[0]!.loading).toBe('eager');
+    expect(f.images[50]!.loading).toBe('lazy');
+  });
+
+  it('cancels pending fallback work on unmount', () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    stubWindow(f);
+    const stop = startThumbnailFallback(f.el);
+    f.listeners.get('scroll')!();
+    stop();
+    vi.advanceTimersByTime(3000);
+    expect(f.images[24]!.loading).toBe('lazy');
+    expect(f.listeners.size).toBe(0);
   });
 });

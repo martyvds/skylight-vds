@@ -91,10 +91,10 @@ describe('ha-addon/config.yaml', () => {
     expect(addon.schema.calendars_exclude).toEqual(['str']);
   });
 
-  it('is version 0.1.7 with matching changelog entries and package versions', () => {
-    expect(addon.version).toBe('0.1.7');
+  it('is version 0.1.8 with matching changelog entries and package versions', () => {
+    expect(addon.version).toBe('0.1.8');
     for (const f of ['ha-addon/CHANGELOG.md', 'CHANGELOG.md']) {
-      expect(fs.readFileSync(path.join(ROOT, f), 'utf8'), f).toMatch(/^## 0\.1\.7/m);
+      expect(fs.readFileSync(path.join(ROOT, f), 'utf8'), f).toMatch(/^## 0\.1\.8/m);
     }
     for (const f of ['package.json', 'apps/server/package.json', 'apps/web/package.json']) {
       expect(JSON.parse(fs.readFileSync(path.join(ROOT, f), 'utf8')).version, f).toBe(addon.version);

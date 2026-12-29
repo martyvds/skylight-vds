@@ -3,81 +3,59 @@ import { Skeleton } from '../components/Card';
 import { PhotoIcon, PlayIcon } from '../components/Icons';
 import { PhotoViewer } from '../components/PhotoViewer';
 import { useScreensaver } from '../components/Screensaver';
-import { LazyLoader, viewerReducer } from '../lib/photos';
+import {
+  startThumbnailFallback,
+  THUMB_RETRY_MS,
+  thumbnailLoading,
+  thumbnailRetryUrl,
+  viewerReducer,
+} from '../lib/photos';
 import { photoUrl } from '../lib/screensaver';
 import type { ScreensaverData } from '../lib/types';
 import type { ViewProps } from './registry';
 
-/** Thumbnails stay loaded this far outside the visible area. */
-const LAZY_MARGIN = '480px 0px';
-
-/**
- * Lazy thumbnails: one shared IntersectionObserver (viewport root; the
- * scrolling grid clips its tiles, which IntersectionObserver accounts for).
- * Returns the ids near the viewport and a stable ref callback per id.
- */
-function useLazyThumbs() {
-  const [near, setNear] = useState<ReadonlySet<string>>(() => new Set());
-  const loader = useRef<LazyLoader | null>(null);
-  const refs = useRef(new Map<string, (el: Element | null) => void>());
-  const get = useCallback(() => {
-    if (loader.current === null && typeof IntersectionObserver !== 'undefined') {
-      loader.current = new LazyLoader((cb) => new IntersectionObserver(cb, { rootMargin: LAZY_MARGIN }), setNear);
-    }
-    return loader.current;
-  }, []);
-  useEffect(
-    () => () => {
-      loader.current?.dispose();
-      loader.current = null;
-    },
-    [],
-  );
-  const refFor = useCallback(
-    (id: string) => {
-      let fn = refs.current.get(id);
-      if (!fn) {
-        fn = (el: Element | null) => get()?.track(id, el);
-        refs.current.set(id, fn);
-      }
-      return fn;
-    },
-    [get],
-  );
-  const noObserver = typeof IntersectionObserver === 'undefined';
-  return { near, refFor, noObserver };
-}
-
 const Tile = memo(function Tile({
   id,
   index,
-  near,
-  tileRef,
+  loading,
   onOpen,
 }: {
   id: string;
   index: number;
-  near: boolean;
-  tileRef: (el: Element | null) => void;
+  loading: 'eager' | 'lazy';
   onOpen: (index: number) => void;
 }) {
+  const base = photoUrl(id, 'thumb');
+  const [retried, setRetried] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (timer.current !== null) clearTimeout(timer.current);
+      timer.current = null;
+    },
+    [],
+  );
+  const onError = useCallback(() => {
+    if (thumbnailRetryUrl(base, retried) === null || timer.current !== null) return;
+    timer.current = setTimeout(() => setRetried(true), THUMB_RETRY_MS);
+  }, [base, retried]);
+  const retry = retried ? thumbnailRetryUrl(base, false) : null;
   return (
     <button
-      ref={tileRef}
       type="button"
       onClick={() => onOpen(index)}
       className="pressable relative aspect-square min-h-[48px] overflow-hidden rounded-xl bg-white/5"
-      aria-label={`Open photo ${index + 1}`}
+      aria-label={"Open photo " + (index + 1)}
     >
-      {near && (
-        <img
-          src={photoUrl(id, 'thumb')}
-          alt=""
-          decoding="async"
-          draggable={false}
-          className="absolute inset-0 h-full w-full object-cover"
-        />
-      )}
+      <img
+        src={retry ?? base}
+        alt=""
+        loading={retried ? 'eager' : loading}
+        decoding="async"
+        draggable={false}
+        onError={onError}
+        className="absolute inset-0 h-full w-full object-cover"
+      />
     </button>
   );
 });
@@ -104,9 +82,16 @@ export function PhotosView(_props: ViewProps) {
   const { data, play } = useScreensaver();
   const photos = data?.photos ?? [];
   const [viewer, dispatch] = useReducer(viewerReducer, { index: null, count: photos.length });
-  const { near, refFor, noObserver } = useLazyThumbs();
+  const gridScroll = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => dispatch({ type: 'count', count: photos.length }), [photos.length]);
+  const hasPhotos = photos.length > 0;
+  useEffect(() => {
+    const container = gridScroll.current;
+    if (!container || !hasPhotos) return;
+    return startThumbnailFallback(container);
+  }, [hasPhotos, photos.length]);
+
   const open = useCallback((index: number) => dispatch({ type: 'open', index }), []);
 
   if (!data) {
@@ -146,10 +131,10 @@ export function PhotosView(_props: ViewProps) {
           Play slideshow
         </button>
       </header>
-      <div className="scroll-y min-h-0 flex-1">
+      <div ref={gridScroll} className="scroll-y min-h-0 flex-1">
         <div className="grid grid-cols-6 gap-2 pb-1">
           {photos.map((p, i) => (
-            <Tile key={p.id} id={p.id} index={i} near={noObserver || near.has(p.id)} tileRef={refFor(p.id)} onOpen={open} />
+            <Tile key={p.id} id={p.id} index={i} loading={thumbnailLoading(i, photos.length)} onOpen={open} />
           ))}
         </div>
       </div>

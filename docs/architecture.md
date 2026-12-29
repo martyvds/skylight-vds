@@ -489,9 +489,10 @@ other one is tried, so either link works for either kind of album.
   the popover helpers in `lib/dismiss.ts` (document capture) never see it;
   the idle timers (also on `window`) still count it as activity.
 - Photos tab (`views/PhotosView.tsx`): 6-column grid of `?size=thumb`
-  tiles. `LazyLoader` (`lib/photos.ts`) shares one IntersectionObserver
-  (480 px margin); a tile has an `<img>` only while near the viewport, so a
-  500+ photo album keeps a screenful or two of thumbnails decoded. The viewer
+  tiles. Every tile renders an image with the thumbnail source. The first 24 load
+  eagerly; the rest use native lazy loading, with a timer and scroll fallback
+  that measure against the grid's scroll container. A failed
+  thumbnail retries once. The viewer
   (`components/PhotoViewer.tsx`, portal, z-30: under night dim and the
   screensaver) has swipe (`swipeAction`, >= 50 px, mostly horizontal), arrow
   buttons, close, arrow keys / Escape, wrap-around (`viewerReducer`) and

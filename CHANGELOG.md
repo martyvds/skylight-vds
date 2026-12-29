@@ -3,6 +3,16 @@
 All notable changes to this project. The Home Assistant add-on changelog
 shown in the HA UI lives in [`ha-addon/CHANGELOG.md`](ha-addon/CHANGELOG.md).
 
+## 0.1.8
+
+- **Photos thumbnails.** Removed the JavaScript IntersectionObserver gate that
+  left Photos tiles without images unless the observer reported them as
+  visible. Every tile now renders a ?size=thumb image with a real source. The
+  first 24 photos load eagerly; later photos use native lazy loading and async
+  decoding. A 1.5 s timer and the grid's own scroll and resize events promote
+  nearby images to eager based on layout measurements. A failed thumbnail
+  retries once.
+
 ## 0.1.7
 
 - **Home view layout.** The left column is now Weather with the
