@@ -63,6 +63,33 @@ export function useEntityChanges(entityIds: string[], onChange: () => void) {
   }, [client, key, cbRef]);
 }
 
+/**
+ * Live `state` string of one streamed entity (null = no entity, not yet
+ * known, or removed). Reads the client's cache first, so a view mounted
+ * after the snapshot still gets the current value.
+ */
+export function useEntityState(entityId: string | null | undefined): string | null {
+  const { client } = useLive();
+  const id = entityId || null;
+  const [value, setValue] = useState<string | null>(() => (client && id ? (client.getState(id)?.state ?? null) : null));
+  useEffect(() => {
+    if (!client || !id) {
+      setValue(null);
+      return;
+    }
+    setValue(client.getState(id)?.state ?? null);
+    const offState = client.onState((changed, s) => {
+      if (changed === id) setValue(s?.state ?? null);
+    });
+    const offSnap = client.onSnapshot((states) => setValue(states[id]?.state ?? null));
+    return () => {
+      offState();
+      offSnap();
+    };
+  }, [client, id]);
+  return value;
+}
+
 function useLatest<T>(value: T) {
   const [ref] = useState(() => ({ current: value }));
   ref.current = value;

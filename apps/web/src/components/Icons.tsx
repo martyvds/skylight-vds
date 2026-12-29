@@ -171,6 +171,15 @@ export const GarageIcon = (p: P) => (
   </Svg>
 );
 
+export const PrinterIcon = (p: P) => (
+  <Svg {...p}>
+    <rect x="3.5" y="3" width="17" height="18" rx="2.5" />
+    <path d="M3.5 8h17" />
+    <path d="M9 8v4l3 2.5 3-2.5V8" />
+    <path d="M7 18h10" />
+  </Svg>
+);
+
 export const ShieldIcon = (p: P) => (
   <Svg {...p}>
     <path d="M12 3 5 6v5c0 4.5 3 8.5 7 10 4-1.5 7-5.5 7-10V6z" />

@@ -5,8 +5,10 @@ import { defineConfig } from 'vitest/config';
 process.env.TZ = 'America/New_York';
 
 export default defineConfig({
+  // .tsx tests render components with react-dom/server (no DOM needed).
+  esbuild: { jsx: 'automatic' },
   test: {
     environment: 'node',
-    include: ['test/**/*.test.ts'],
+    include: ['test/**/*.test.ts', 'test/**/*.test.tsx'],
   },
 });

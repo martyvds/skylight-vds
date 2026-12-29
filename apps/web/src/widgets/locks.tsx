@@ -79,15 +79,33 @@ export function LockStateIcon({ view, size = 20 }: { view: LockView; size?: numb
  * Compact lock tile for the Home card (next to the garage door tiles). The
  * whole tile is the button when lock controls are on.
  */
-export function LockTile({ item, view, onTap }: { item: LockItemLike; view: LockView; onTap?: () => void }) {
+export function LockTile({
+  item,
+  view,
+  onTap,
+  layout = 'tile',
+}: {
+  item: LockItemLike;
+  view: LockView;
+  onTap?: () => void;
+  /** tile: label over status (2-column grids); row: label left, status right (1-column lists). */
+  layout?: 'tile' | 'row';
+}) {
   const t = TONE[view.tone];
   const body = (
     <>
       <LockStateIcon view={view} />
-      <span className="min-w-0 flex-1 leading-tight">
-        <span className="block truncate text-[12px] text-white/60">{item.label}</span>
-        <span className={`block truncate text-[14px] font-semibold ${t.text}`}>{view.status}</span>
-      </span>
+      {layout === 'row' ? (
+        <>
+          <span className="min-w-0 flex-1 truncate text-[14px] text-white/80">{item.label}</span>
+          <span className={`max-w-[50%] shrink-0 truncate text-[14px] font-semibold ${t.text}`}>{view.status}</span>
+        </>
+      ) : (
+        <span className="min-w-0 flex-1 leading-tight">
+          <span className="block truncate text-[12px] text-white/60">{item.label}</span>
+          <span className={`block truncate text-[14px] font-semibold ${t.text}`}>{view.status}</span>
+        </span>
+      )}
       {view.action && (
         <span className="shrink-0 rounded-lg bg-white/10 px-2 py-1 text-[11px] font-semibold text-white/80">
           {view.action === 'lock' ? 'Lock' : 'Unlock'}
@@ -95,7 +113,8 @@ export function LockTile({ item, view, onTap }: { item: LockItemLike; view: Lock
       )}
     </>
   );
-  const cls = `flex min-h-[48px] w-full min-w-0 items-center gap-2 rounded-xl px-2.5 py-1 text-left ${t.bg}`;
+  // Touch-target height only when tappable; status-only tiles match the 44 px status tiles.
+  const cls = `flex h-full ${onTap ? 'min-h-[48px]' : 'min-h-[44px]'} w-full min-w-0 items-center gap-2 rounded-xl px-2.5 py-1 text-left ${t.bg}`;
   return (
     <li className="min-w-0" data-lock={item.entity_id} data-tone={view.tone}>
       {onTap ? (

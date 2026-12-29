@@ -17,6 +17,8 @@ import type {
   LabeledEntity,
   PersonInfo,
   PersonsData,
+  PrinterConfig,
+  PrintersData,
   TodosData,
   UiConfig,
   WeatherData,
@@ -53,6 +55,8 @@ export function demoConfig(): UiConfig {
     calendarIdleResetMinutes: 5,
     // No BFF = no photos: the screensaver falls back to the clock.
     screensaver: DEMO_SCREENSAVER_SETTINGS,
+    // No BFF = no model to serve.
+    house3d: { configured: false, available: false, demo: false },
     todos: [
       { ...e('todo.kid_1_daily', 'Kid 1'), person: 'Kid 1' },
       { ...e('todo.kid_2_daily', 'Kid 2'), person: 'Kid 2' },
@@ -67,19 +71,57 @@ export function demoConfig(): UiConfig {
     ],
     helpers: HELPER_IDS,
     activeViewOptions: ['Home', 'Calendar', 'Chores', 'Cameras', 'Controls'],
-    covers: [e('cover.garage_door', 'Garage Door')],
-    locks: [e('lock.front_door', 'Front Door'), e('lock.back_door', 'Back Door'), e('lock.patio_door', 'Patio Door')],
-    locksControls: true,
+    covers: DEMO_COVERS.map((c) => e(c.entity_id, c.label)),
+    locks: DEMO_LOCKS().map((l) => e(l.entity_id, l.label)),
+    // Status-only: the Security card shows 3 locks + 2 garage doors + Safety.
+    locksControls: false,
     obstruction_sensors: [e('binary_sensor.garage_door_obstruction', 'Garage Obstruction')],
     cameras: [{ id: 'front_door', entity_id: 'camera.front_door', label: 'Front Door', refreshSeconds: 10 }],
     lights: [e('light.living_room', 'Living Room')],
     fans: [e('fan.bedroom', 'Bedroom Fan')],
     media_players: [e('media_player.living_room', 'Living Room Speaker')],
     climate: [e('climate.main_floor', 'Main Floor')],
-    telemetry_sensors: [e('sensor.outdoor_temperature', 'Outside')],
-    safety_sensors: [e('binary_sensor.smoke_detector', 'Smoke')],
+    telemetry_sensors: [],
+    safety_sensors: DEMO_SAFETY().map((s) => e(s.entity_id, s.label)),
     persons: DEMO_PERSONS.map((p) => e(p.entity_id, p.label)),
     homeInfo: [],
+    home_info_title: 'Security',
+    printers: DEMO_PRINTERS,
+    house3d_lights_entity: '',
+  };
+}
+
+const printer = (n: number): PrinterConfig => ({
+  label: `Printer ${n}`,
+  status_entity: `sensor.printer_${n}_print_status`,
+  progress_entity: `sensor.printer_${n}_print_progress`,
+  remaining_entity: `sensor.printer_${n}_remaining_time`,
+  task_entity: `sensor.printer_${n}_task_name`,
+  online_entity: `binary_sensor.printer_${n}_online`,
+  error_entity: `binary_sensor.printer_${n}_print_error`,
+  image_entity: null,
+});
+
+const DEMO_PRINTERS: PrinterConfig[] = [printer(1), printer(2)];
+
+/** Client-side fallback: Printer 1 mid-job, Printer 2 idle (ha-bambulab states). */
+export function demoPrinters(): PrintersData {
+  return {
+    demo: true,
+    printers: [
+      {
+        index: 0,
+        label: 'Printer 1',
+        status: 'running',
+        progress: '47',
+        remaining: '83',
+        task: 'desk_organizer_v2.3mf',
+        online: 'on',
+        error: 'off',
+        image: null,
+      },
+      { index: 1, label: 'Printer 2', status: 'idle', progress: '0', remaining: '0', task: '', online: 'on', error: 'off', image: null },
+    ],
   };
 }
 
@@ -253,7 +295,18 @@ const DEMO_PERSONS: PersonInfo[] = [
 const DEMO_LOCKS = (): HomeInfoItem[] => [
   tile('lock.front_door', 'Front Door', 'locked', 'Locked'),
   { ...tile('lock.back_door', 'Back Door', 'unlocked', 'Unlocked'), attention: true },
-  { ...tile('lock.patio_door', 'Patio Door', 'unavailable', 'Unavailable'), attention: true },
+  { ...tile('lock.garage_door', 'Garage Door', 'unavailable', 'Unavailable'), attention: true },
+];
+
+const DEMO_COVERS = [
+  { entity_id: 'cover.main_garage', label: 'Main Garage' },
+  { entity_id: 'cover.small_garage', label: 'Small Garage' },
+];
+
+const DEMO_SAFETY = (): HomeInfoItem[] => [
+  tile('binary_sensor.smoke_detector', 'Smoke', 'off', 'OK'),
+  tile('binary_sensor.co_detector', 'CO', 'off', 'OK'),
+  tile('binary_sensor.water_leak', 'Water Leak', 'off', 'OK'),
 ];
 
 export function demoPersons(): PersonsData {
@@ -265,12 +318,12 @@ export function demoHomeInfo(): HomeInfoData {
     demo: true,
     items: [],
     garage: {
-      covers: [tile('cover.garage_door', 'Garage Door', 'closed', 'Closed')],
+      covers: DEMO_COVERS.map((c) => tile(c.entity_id, c.label, 'closed', 'Closed')),
       obstruction_sensors: [tile('binary_sensor.garage_door_obstruction', 'Garage Obstruction', 'off', 'Clear')],
     },
     locks: DEMO_LOCKS(),
-    telemetry_sensors: [tile('sensor.outdoor_temperature', 'Outside', '64', '64°F')],
-    safety_sensors: [tile('binary_sensor.smoke_detector', 'Smoke', 'off', 'OK')],
+    telemetry_sensors: [],
+    safety_sensors: DEMO_SAFETY(),
     persons: DEMO_PERSONS,
     helpers: DEMO_HELPERS,
     cameras: [],
@@ -299,7 +352,7 @@ export function demoControls(): ControlsData {
         unit: '°F',
       },
     ],
-    covers: [tile('cover.garage_door', 'Garage Door', 'closed', 'Closed')],
+    covers: DEMO_COVERS.map((c) => tile(c.entity_id, c.label, 'closed', 'Closed')),
     locks: DEMO_LOCKS(),
     obstruction_sensors: [],
   };

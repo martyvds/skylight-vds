@@ -23,6 +23,8 @@ export class LiveClient {
   private statusListeners = new Set<StatusListener>();
   private stateListeners = new Set<StateListener>();
   private snapshotListeners = new Set<SnapshotListener>();
+  /** Last known state per streamed entity (snapshot + state events). */
+  private states = new Map<string, HaState>();
 
   constructor(private readonly url: string = wsUrl('ws')) {}
 
@@ -44,6 +46,24 @@ export class LiveClient {
 
   getStatus(): LiveStatus {
     return this.status;
+  }
+
+  /** Last known state of a streamed entity (null = unknown / not streamed). */
+  getState(entityId: string): HaState | null {
+    return this.states.get(entityId) ?? null;
+  }
+
+  /** Apply a /ws message (exported for tests; called by the socket handler). */
+  handleMessage(msg: LiveMessage): void {
+    if (msg.type === 'snapshot') {
+      this.states = new Map(Object.entries(msg.states ?? {}));
+      const seq = ++this.snapshots;
+      this.snapshotListeners.forEach((l) => l(msg.states, seq));
+    } else if (msg.type === 'state') {
+      if (msg.state) this.states.set(msg.entityId, msg.state);
+      else this.states.delete(msg.entityId);
+      this.stateListeners.forEach((l) => l(msg.entityId, msg.state));
+    }
   }
 
   onStatus(l: StatusListener): () => void {
@@ -103,11 +123,7 @@ export class LiveClient {
       } catch {
         return;
       }
-      if (msg.type === 'snapshot') {
-        const seq = ++this.snapshots;
-        this.snapshotListeners.forEach((l) => l(msg.states, seq));
-      }
-      else if (msg.type === 'state') this.stateListeners.forEach((l) => l(msg.entityId, msg.state));
+      this.handleMessage(msg);
     };
 
     ws.onclose = () => {
