@@ -53,7 +53,7 @@ describe('locks_controls option', () => {
   });
 
   it('demo config ships three generic locks', () => {
-    expect(normalizeConfig(DEMO_DASHBOARD_RAW).locks.map((l) => l.label)).toEqual(['Front Door', 'Back Door', 'Patio Door']);
+    expect(normalizeConfig(DEMO_DASHBOARD_RAW).locks.map((l) => l.label)).toEqual(['Front Door', 'Back Door', 'Garage Door']);
   });
 });
 
@@ -144,7 +144,8 @@ describe('demo locks', () => {
   it('seed locked / unlocked / unavailable and go through a transitional state', async () => {
     vi.useFakeTimers();
     try {
-      const d = normalizeConfig(DEMO_DASHBOARD_RAW);
+      // The demo config is status-only; turn lock controls on for this test.
+      const d = normalizeConfig({ ...DEMO_DASHBOARD_RAW, locks_controls: true });
       const ha = new DemoHaClient(d);
       const app = createApp({ config: { ...runtimeFor(d), demo: true }, ha, log: () => undefined });
       const home = await request(app).get('/api/home-info').expect(200);
@@ -154,8 +155,8 @@ describe('demo locks', () => {
       vi.advanceTimersByTime(DEMO_LOCK_DELAY_MS);
       expect((await ha.getState('lock.back_door'))!.state).toBe('locked');
       // an unavailable lock doesn't change
-      await request(app).post('/api/ha/service').send({ domain: 'lock', service: 'lock', entityId: 'lock.patio_door' }).expect(200);
-      expect((await ha.getState('lock.patio_door'))!.state).toBe('unavailable');
+      await request(app).post('/api/ha/service').send({ domain: 'lock', service: 'lock', entityId: 'lock.garage_door' }).expect(200);
+      expect((await ha.getState('lock.garage_door'))!.state).toBe('unavailable');
     } finally {
       vi.useRealTimers();
     }

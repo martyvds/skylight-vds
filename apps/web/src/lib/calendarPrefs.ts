@@ -59,6 +59,9 @@ export interface IdleTimerOptions {
   clearTimer?: (handle: unknown) => void;
 }
 
+/** Dispose function; `poke()` counts as activity (restarts the countdown). */
+export type IdleTimerHandle = (() => void) & { poke: () => void };
+
 /**
  * Calls `onIdle` once after `timeoutMs` without activity, then waits for the
  * next interaction before arming again. Returns a dispose function.
@@ -69,8 +72,8 @@ export function startIdleTimer({
   target = window,
   setTimer = (fn, ms) => window.setTimeout(fn, ms),
   clearTimer = (h) => window.clearTimeout(h as number),
-}: IdleTimerOptions): () => void {
-  if (!(timeoutMs > 0)) return () => undefined;
+}: IdleTimerOptions): IdleTimerHandle {
+  if (!(timeoutMs > 0)) return Object.assign(() => undefined, { poke: () => undefined });
   let handle: unknown = null;
   const arm = () => {
     if (handle !== null) clearTimer(handle);
@@ -82,9 +85,13 @@ export function startIdleTimer({
   const opts: AddEventListenerOptions = { capture: true, passive: true };
   for (const t of ACTIVITY_EVENTS) target.addEventListener(t, arm, opts);
   arm();
-  return () => {
+  let stopped = false;
+  const stop = () => {
+    stopped = true;
     for (const t of ACTIVITY_EVENTS) target.removeEventListener(t, arm, opts);
     if (handle !== null) clearTimer(handle);
     handle = null;
   };
+  // Activity the target can't observe (e.g. inside a same-origin iframe).
+  return Object.assign(stop, { poke: () => (stopped ? undefined : arm()) });
 }

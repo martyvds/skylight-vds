@@ -85,15 +85,16 @@ describe('ha-addon/config.yaml', () => {
   it('declares entity_id in every list item schema', () => {
     for (const [k, v] of Object.entries(addon.schema)) {
       if (k === 'calendars_exclude') continue; // a plain list of entity ids
+      if (k === 'printers') continue; // label + *_entity fields (below)
       if (Array.isArray(v)) expect((v[0] as Record<string, string>).entity_id, k).toBe('str');
     }
     expect(addon.schema.calendars_exclude).toEqual(['str']);
   });
 
-  it('is version 0.1.6 with matching changelog entries and package versions', () => {
-    expect(addon.version).toBe('0.1.6');
+  it('is version 0.1.7 with matching changelog entries and package versions', () => {
+    expect(addon.version).toBe('0.1.7');
     for (const f of ['ha-addon/CHANGELOG.md', 'CHANGELOG.md']) {
-      expect(fs.readFileSync(path.join(ROOT, f), 'utf8'), f).toMatch(/^## 0\.1\.6/m);
+      expect(fs.readFileSync(path.join(ROOT, f), 'utf8'), f).toMatch(/^## 0\.1\.7/m);
     }
     for (const f of ['package.json', 'apps/server/package.json', 'apps/web/package.json']) {
       expect(JSON.parse(fs.readFileSync(path.join(ROOT, f), 'utf8')).version, f).toBe(addon.version);
@@ -122,6 +123,35 @@ describe('ha-addon/config.yaml', () => {
     expect(addon.schema.locks_controls).toBe('bool');
     expect(normalizeConfig(addon.options).locks_controls).toBe(true);
     expect(normalizeConfig(example).locks_controls).toBe(true);
+  });
+
+  it('exposes printers (empty by default; label + optional *_entity fields)', () => {
+    expect(addon.options.printers).toEqual([]);
+    expect(addon.schema.printers).toEqual([
+      {
+        label: 'str',
+        status_entity: 'str?',
+        progress_entity: 'str?',
+        remaining_entity: 'str?',
+        task_entity: 'str?',
+        online_entity: 'str?',
+        error_entity: 'str?',
+        image_entity: 'str?',
+      },
+    ]);
+    expect(normalizeConfig(addon.options).printers).toEqual([]);
+    expect(normalizeConfig(example).printers).toEqual([]);
+  });
+
+  it('exposes home_info_title (default Security) and house3d_lights_entity (default empty)', () => {
+    expect(addon.options.home_info_title).toBe('Security');
+    expect(addon.schema.home_info_title).toBe('str?');
+    expect(addon.options.house3d_lights_entity).toBe('');
+    expect(addon.schema.house3d_lights_entity).toBe('str?');
+    for (const raw of [addon.options, example]) {
+      expect(normalizeConfig(raw).homeInfoTitle).toBe('Security');
+      expect(normalizeConfig(raw).house3dLightsEntity).toBeNull();
+    }
   });
 
   it('defaults the forecast to twice_daily and calendar auto-discovery off', () => {

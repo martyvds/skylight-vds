@@ -3,6 +3,8 @@ import path from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { z } from 'zod';
 import { validateAlbumUrl, type AlbumRef } from './screensaver/album.js';
+import { parseAllowedRoots } from './house3d/path.js';
+import { publicHouse3dStatus, resolveHouse3dSource, type House3dSettings } from './house3d/source.js';
 
 /* ------------------------------------------------------------------ */
 /* Schema (the "HA entity contract", see docs/architecture.md)          */
@@ -157,6 +159,28 @@ const helpersSchema = z
   })
   .nullish();
 
+/** Optional entity id of a given set of domains (null = any domain); blank = unset. */
+function optEntity(domains: readonly string[] | null) {
+  return z.preprocess(blank, entityIdOf(domains).optional());
+}
+
+/**
+ * Print Farm card: one status-only row per printer. Every entity is
+ * optional and read-only (streamed over /ws, never callable).
+ */
+const printerItem = z.object({
+  label: z.preprocess(blank, z.string().min(1, 'is required')),
+  status_entity: optEntity(['sensor']),
+  progress_entity: optEntity(['sensor']),
+  remaining_entity: optEntity(['sensor']),
+  task_entity: optEntity(['sensor']),
+  online_entity: optEntity(['binary_sensor']),
+  error_entity: optEntity(['binary_sensor']),
+  image_entity: optEntity(['image', 'camera']),
+});
+
+export const DEFAULT_HOME_INFO_TITLE = 'Security';
+
 const rawSchema = z.object({
   title: z.preprocess(blank, z.string().default('Family Dashboard')),
   perfMode: z.boolean().default(false),
@@ -213,6 +237,20 @@ const rawSchema = z.object({
   screensaver_quiet_start: z.preprocess(blank, z.unknown().optional()),
   screensaver_quiet_end: z.preprocess(blank, z.unknown().optional()),
   screensaver_quiet_mode: z.preprocess(blank, z.enum(QUIET_MODES).default(SCREENSAVER_DEFAULTS.quietMode)),
+  /**
+   * 3D tab: absolute path of a self-contained HTML house model inside /share
+   * or the HA config folder (/homeassistant, /config). '' = not configured.
+   * Validated by house3d/path.ts; never sent to the browser.
+   */
+  house3d_path: z.preprocess((v) => (v === null || v === undefined ? undefined : typeof v === 'string' ? v.trim() : v), z.string().default('')),
+  /**
+   * 3D tab: entity whose on/off state drives the model's Lights toggle
+   * (any domain, e.g. light.* / switch.* / input_boolean.*). Read-only.
+   */
+  house3d_lights_entity: optEntity(null),
+  /** Title of the Home view's status card (garage, locks, safety). */
+  home_info_title: z.preprocess(blank, z.string().default(DEFAULT_HOME_INFO_TITLE)),
+  printers: list(printerItem),
   // garage & locks
   covers: list(plainItem(['cover'])),
   locks: list(plainItem(['lock'])),
@@ -268,6 +306,18 @@ export interface CameraEntity extends LabeledEntity {
   refreshSeconds: number;
 }
 
+export const PRINTER_ENTITY_KEYS = [
+  'status_entity',
+  'progress_entity',
+  'remaining_entity',
+  'task_entity',
+  'online_entity',
+  'error_entity',
+  'image_entity',
+] as const;
+export type PrinterEntityKey = (typeof PRINTER_ENTITY_KEYS)[number];
+export type PrinterEntity = { label: string } & Record<PrinterEntityKey, string | null>;
+
 export interface ScreensaverConfig {
   /** Parsed album link (server-only: holds the share token). null = no photos from iCloud. */
   album: AlbumRef | null;
@@ -320,6 +370,13 @@ export interface DashboardConfig {
   persons: PersonEntity[];
   homeInfo: LabeledEntity[];
   screensaver: ScreensaverConfig;
+  /** Configured 3D model path ('' = not configured). Server-only. */
+  house3dPath: string;
+  /** Entity mirrored onto the 3D model's Lights toggle (null = none). */
+  house3dLightsEntity: string | null;
+  /** Home view status card title. */
+  homeInfoTitle: string;
+  printers: PrinterEntity[];
 }
 
 export type HaMode = 'supervisor' | 'standalone' | 'demo';
@@ -342,6 +399,8 @@ export interface RuntimeConfig {
   webDist: string | null;
   /** Where the dashboard config was loaded from (for logs). */
   source: string;
+  /** 3D house model (server-only: holds the file path). */
+  house3d: House3dSettings;
 }
 
 const DEFAULT_COLORS = ['#7c9cff', '#ff9f7c', '#7cffb2', '#f7d774', '#d69cff', '#7ce8ff'];
@@ -449,9 +508,11 @@ export function resolveCalendars(
  */
 export function liveEntityFilter(d: DashboardConfig): (entityId: string) => boolean {
   const allowed = configuredEntities(d);
+  const readOnly = readOnlyEntities(d);
   const excluded = new Set(d.calendars_exclude);
   return (id) =>
-    allowed.has(id) || (d.calendars_auto && id.startsWith('calendar.') && !excluded.has(id));
+    allowed.has(id) ||
+    readOnly.has(id) || (d.calendars_auto && id.startsWith('calendar.') && !excluded.has(id));
 }
 
 export class ConfigError extends Error {}
@@ -542,6 +603,14 @@ export function normalizeConfig(raw: unknown): DashboardConfig {
     persons: persons(c.persons),
     homeInfo: merge(c.homeInfo),
     screensaver,
+    house3dPath: c.house3d_path,
+    house3dLightsEntity: c.house3d_lights_entity ?? null,
+    homeInfoTitle: c.home_info_title,
+    printers: (c.printers ?? []).map((p) => {
+      const out = { label: p.label } as PrinterEntity;
+      for (const k of PRINTER_ENTITY_KEYS) out[k] = p[k] ?? null;
+      return out;
+    }),
   };
 }
 
@@ -583,13 +652,17 @@ export const DEMO_DASHBOARD_RAW = {
     family_note: 'input_text.skylight_family_note',
     active_view: 'input_select.skylight_active_view',
   },
-  covers: [{ entity_id: 'cover.garage_door', label: 'Garage Door' }],
+  covers: [
+    { entity_id: 'cover.main_garage', label: 'Main Garage' },
+    { entity_id: 'cover.small_garage', label: 'Small Garage' },
+  ],
   locks: [
     { entity_id: 'lock.front_door', label: 'Front Door' },
     { entity_id: 'lock.back_door', label: 'Back Door' },
-    { entity_id: 'lock.patio_door', label: 'Patio Door' },
+    { entity_id: 'lock.garage_door', label: 'Garage Door' },
   ],
-  locks_controls: true,
+  // Status-only in demo mode (the Security card shows 6 tiles, no buttons).
+  locks_controls: false,
   obstruction_sensors: [{ entity_id: 'binary_sensor.garage_door_obstruction', label: 'Garage Obstruction' }],
   cameras: [
     { id: 'front_door', entity_id: 'camera.front_door', label: 'Front Door' },
@@ -606,12 +679,7 @@ export const DEMO_DASHBOARD_RAW = {
   fans: [{ entity_id: 'fan.bedroom', label: 'Bedroom Fan' }],
   media_players: [{ entity_id: 'media_player.living_room', label: 'Living Room Speaker' }],
   climate: [{ entity_id: 'climate.main_floor', label: 'Main Floor' }],
-  telemetry_sensors: [
-    { entity_id: 'sensor.outdoor_temperature', label: 'Outside' },
-    { entity_id: 'sensor.indoor_temperature', label: 'Inside' },
-    { entity_id: 'sensor.indoor_humidity', label: 'Humidity' },
-    { entity_id: 'sensor.energy_today', label: 'Energy Today' },
-  ],
+  telemetry_sensors: [],
   safety_sensors: [
     { entity_id: 'binary_sensor.smoke_detector', label: 'Smoke' },
     { entity_id: 'binary_sensor.co_detector', label: 'CO' },
@@ -631,6 +699,30 @@ export const DEMO_DASHBOARD_RAW = {
   screensaver_quiet_start: '22:00',
   screensaver_quiet_end: '06:00',
   screensaver_quiet_mode: 'clock',
+  // Demo mode serves the bundled generic stand-in model when this is empty.
+  house3d_path: '',
+  house3d_lights_entity: 'light.living_room',
+  home_info_title: 'Security',
+  printers: [
+    {
+      label: 'Printer 1',
+      status_entity: 'sensor.printer_1_print_status',
+      progress_entity: 'sensor.printer_1_print_progress',
+      remaining_entity: 'sensor.printer_1_remaining_time',
+      task_entity: 'sensor.printer_1_task_name',
+      online_entity: 'binary_sensor.printer_1_online',
+      error_entity: 'binary_sensor.printer_1_print_error',
+    },
+    {
+      label: 'Printer 2',
+      status_entity: 'sensor.printer_2_print_status',
+      progress_entity: 'sensor.printer_2_print_progress',
+      remaining_entity: 'sensor.printer_2_remaining_time',
+      task_entity: 'sensor.printer_2_task_name',
+      online_entity: 'binary_sensor.printer_2_online',
+      error_entity: 'binary_sensor.printer_2_print_error',
+    },
+  ],
 };
 
 /* ------------------------------------------------------------------ */
@@ -733,6 +825,15 @@ export function loadConfig(opts: LoadOptions = {}): RuntimeConfig {
     if (album.warning) dashboard.screensaver.warnings.push(album.warning.replace('screensaver_album_url', 'SCREENSAVER_ALBUM_URL'));
   }
 
+  // HOUSE3D_PATH overrides house3d_path (standalone/testing); "" clears it.
+  const house3dPath = env.HOUSE3D_PATH !== undefined ? env.HOUSE3D_PATH.trim() : dashboard.house3dPath;
+  dashboard.house3dPath = house3dPath;
+  const house3d: House3dSettings = {
+    path: house3dPath,
+    allowedRoots: parseAllowedRoots(env.HOUSE3D_ALLOWED_ROOTS),
+    demoModel: demo && env.HOUSE3D_DISABLE_DEMO !== '1',
+  };
+
   const port = Number(env.PORT ?? 8099);
   if (!Number.isInteger(port) || port <= 0 || port > 65535) {
     throw new ConfigError(`Invalid PORT: ${env.PORT}`);
@@ -746,6 +847,7 @@ export function loadConfig(opts: LoadOptions = {}): RuntimeConfig {
     host: env.HOST ?? '0.0.0.0',
     webDist: env.WEB_DIST ?? null,
     source,
+    house3d,
   };
 }
 
@@ -768,6 +870,23 @@ export function entityLists(d: DashboardConfig): LabeledEntity[][] {
     d.persons,
     d.homeInfo,
   ];
+}
+
+/** Entity ids of the printers (non-null), in config order. */
+export function printerEntities(d: DashboardConfig): string[] {
+  const ids: string[] = [];
+  for (const p of d.printers) for (const k of PRINTER_ENTITY_KEYS) if (p[k]) ids.push(p[k]!);
+  return ids;
+}
+
+/**
+ * Entities the dashboard only displays: streamed over /ws, but never part
+ * of the service allowlist (configuredEntities).
+ */
+export function readOnlyEntities(d: DashboardConfig): Set<string> {
+  const ids = new Set(printerEntities(d));
+  if (d.house3dLightsEntity) ids.add(d.house3dLightsEntity);
+  return ids;
 }
 
 /** Configured helper entity ids (non-null). */
@@ -828,8 +947,22 @@ export function publicConfig(rc: RuntimeConfig, calendars: CalendarEntity[] = rc
     safety_sensors: d.safety_sensors,
     persons: d.persons.map((p) => ({ entity_id: p.entity_id, label: p.label })),
     homeInfo: d.homeInfo,
+    home_info_title: d.homeInfoTitle,
+    /** Print Farm rows (entity ids only; image_entity is served by /api/printers/:index/image). */
+    printers: d.printers,
+    /** Entity mirrored onto the 3D model's Lights toggle ('' = none). */
+    house3d_lights_entity: d.house3dLightsEntity ?? '',
     screensaver: publicScreensaver(rc),
+    /** 3D tab model status (no file paths). */
+    house3d: publicHouse3d(rc),
   };
+}
+
+/** UI-safe 3D model status for /api/config (checks the disk; no paths). */
+export function publicHouse3d(rc: RuntimeConfig): { configured: boolean; available: boolean; demo: boolean } {
+  if (!rc.house3d) return { configured: false, available: false, demo: false };
+  const { configured, available, demo } = publicHouse3dStatus(resolveHouse3dSource(rc.house3d));
+  return { configured, available, demo };
 }
 
 /**

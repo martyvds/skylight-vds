@@ -49,9 +49,62 @@ export interface UiConfig {
   safety_sensors: LabeledEntity[];
   persons: LabeledEntity[];
   homeInfo: LabeledEntity[];
+  /** Title of the Home view's status card ('Security' when blank). Optional for older cached payloads. */
+  home_info_title?: string;
+  /** Print Farm rows. Optional for older cached payloads (= none). */
+  printers?: PrinterConfig[];
+  /** Entity mirrored onto the 3D model's Lights toggle ('' = none). Optional for older cached payloads. */
+  house3d_lights_entity?: string;
   /** Screensaver settings (publicScreensaver). Optional for older cached payloads. */
   screensaver?: ScreensaverSettings;
+  /** 3D tab model status (publicHouse3d; no paths). Optional for older cached payloads. */
+  house3d?: { configured: boolean; available: boolean; demo: boolean };
 }
+
+/** One configured printer (PrinterEntity in apps/server/src/config.ts); null = not configured. */
+export interface PrinterConfig {
+  label: string;
+  status_entity: string | null;
+  progress_entity: string | null;
+  remaining_entity: string | null;
+  task_entity: string | null;
+  online_entity: string | null;
+  error_entity: string | null;
+  image_entity: string | null;
+}
+
+/** Raw HA states of one printer (GET /api/printers); null = not configured / missing. */
+export interface PrinterStatus {
+  /** Position in config.printers (GET api/printers/:index/image). */
+  index: number;
+  label: string;
+  status: string | null;
+  progress: string | null;
+  remaining: string | null;
+  task: string | null;
+  online: string | null;
+  error: string | null;
+  /** Cache-busting token for api/printers/:index/image; null = no thumbnail. */
+  image: string | null;
+}
+
+export interface PrintersData {
+  demo: boolean;
+  printers: PrinterStatus[];
+}
+
+/** Why the 3D model is unavailable (apps/server/src/house3d/path.ts House3dReason). */
+export type House3dReason = 'not-configured' | 'invalid-path' | 'outside-allowed-roots' | 'not-found' | 'not-a-file';
+
+/** GET /api/house3d/status (apps/server/src/house3d/source.ts). */
+export interface House3dStatus {
+  configured: boolean;
+  available: boolean;
+  /** The bundled generic stand-in model (demo mode). */
+  demo: boolean;
+  reason?: House3dReason;
+}
+
 
 export type QuietMode = 'clock' | 'dim' | 'off';
 

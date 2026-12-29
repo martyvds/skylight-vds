@@ -98,6 +98,24 @@ export class DemoHaClient implements HaClient {
     for (const o of d.obstruction_sensors) this.set(o.entity_id, 'off', { friendly_name: o.label, device_class: 'problem' });
     for (const s of d.safety_sensors) this.set(s.entity_id, 'off', { friendly_name: s.label, device_class: 'safety' });
     for (const t of d.telemetry_sensors) this.seedSensor(t);
+    // Print Farm: the first printer mid-job, the others idle (ha-bambulab states).
+    d.printers.forEach((p, i) => {
+      const busy = i === 0;
+      const name = (what: string) => ({ friendly_name: `${p.label} ${what}` });
+      if (p.status_entity) this.set(p.status_entity, busy ? 'running' : 'idle', name('Print status'));
+      if (p.progress_entity)
+        this.set(p.progress_entity, busy ? '47' : '0', { ...name('Print progress'), unit_of_measurement: '%' });
+      if (p.remaining_entity)
+        this.set(p.remaining_entity, busy ? '83' : '0', {
+          ...name('Remaining time'),
+          unit_of_measurement: 'min',
+          device_class: 'duration',
+        });
+      if (p.task_entity) this.set(p.task_entity, busy ? 'desk_organizer_v2.3mf' : '', name('Task name'));
+      if (p.online_entity) this.set(p.online_entity, 'on', { ...name('Online'), device_class: 'connectivity' });
+      if (p.error_entity) this.set(p.error_entity, 'off', { ...name('Print error'), device_class: 'problem' });
+      if (p.image_entity) this.set(p.image_entity, 'idle', name('Cover image'));
+    });
     // Home, in a zone (with a picture), home, away.
     d.persons.forEach((p, i) =>
       this.set(p.entity_id, ['home', 'Work', 'home', 'not_home', 'School'][i % 5]!, {
@@ -113,6 +131,10 @@ export class DemoHaClient implements HaClient {
       else if (domain === 'cover') this.set(h.entity_id, 'closed', { friendly_name: h.label });
       else if (domain === 'sensor') this.seedSensor(h);
       else this.set(h.entity_id, 'on', { friendly_name: h.label });
+    }
+
+    if (d.house3dLightsEntity && !this.states.has(d.house3dLightsEntity)) {
+      this.set(d.house3dLightsEntity, 'off', { friendly_name: '3D model lights' });
     }
 
     const hp = d.helpers;

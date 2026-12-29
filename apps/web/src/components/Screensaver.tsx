@@ -9,7 +9,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { startIdleTimer } from '../lib/calendarPrefs';
+import { startIdleTimer, type IdleTimerHandle } from '../lib/calendarPrefs';
 import { demoScreensaver } from '../lib/demo';
 import { conditionLabel, round } from '../lib/format';
 import { useHelpers } from '../lib/helpers';
@@ -38,15 +38,24 @@ interface ScreensaverContextValue {
   data: ScreensaverData | null;
   settings: ScreensaverSettings;
   visible: boolean;
+  /** Same as `visible` (the overlay is showing). */
+  active: boolean;
   /** Start the screensaver now ("Play slideshow"). */
   play: () => void;
+  /**
+   * Count as user input: restarts the idle countdown. For input the window
+   * listeners can't see (the 3D tab's iframe forwards it via postMessage).
+   */
+  noteActivity: () => void;
 }
 
 const Ctx = createContext<ScreensaverContextValue>({
   data: null,
   settings: DEFAULT_SCREENSAVER,
   visible: false,
+  active: false,
   play: () => undefined,
+  noteActivity: () => undefined,
 });
 
 export function useScreensaver(): ScreensaverContextValue {
@@ -87,19 +96,24 @@ export function ScreensaverProvider({ config, children }: { config: UiConfig; ch
   // Idle start. Any touch/pointer/key input (anywhere, incl. the Photos tab
   // and its viewer) restarts the countdown; see startIdleTimer.
   const idleMs = idleStartMs(settings);
-  useEffect(
-    () =>
-      startIdleTimer({
-        timeoutMs: idleMs,
-        onIdle: () => {
-          if (c.idle(true)) {
-            visibleRef.current = true;
-            bump();
-          }
-        },
-      }),
-    [idleMs, idleEpoch, c],
-  );
+  const idleTimer = useRef<IdleTimerHandle | null>(null);
+  useEffect(() => {
+    const t = startIdleTimer({
+      timeoutMs: idleMs,
+      onIdle: () => {
+        if (c.idle(true)) {
+          visibleRef.current = true;
+          bump();
+        }
+      },
+    });
+    idleTimer.current = t;
+    return () => {
+      if (idleTimer.current === t) idleTimer.current = null;
+      t();
+    };
+  }, [idleMs, idleEpoch, c]);
+  const noteActivity = useCallback(() => idleTimer.current?.poke(), []);
 
   // The dismissing tap must not reach the control underneath.
   useEffect(
@@ -124,7 +138,10 @@ export function ScreensaverProvider({ config, children }: { config: UiConfig; ch
   }, [c]);
 
   const visible = c.visible;
-  const value = useMemo(() => ({ data, settings, visible, play }), [data, settings, visible, play]);
+  const value = useMemo(
+    () => ({ data, settings, visible, active: visible, play, noteActivity }),
+    [data, settings, visible, play, noteActivity],
+  );
   return (
     <Ctx.Provider value={value}>
       {children}

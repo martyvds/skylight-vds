@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Demo House</title>
+<!-- Generic stand-in model for demo mode. It deliberately uses a CDN import
+     map and Google Fonts: the BFF rewrites both so it works fully offline. -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap">
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: light-dark(#eef1f7, #0b1020);
+    --panel: light-dark(rgba(255, 255, 255, 0.85), rgba(20, 26, 48, 0.8));
+    --text: light-dark(#1b2233, #e8ecf7);
+    --accent: #7c9cff;
+  }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font-family: 'Inter', sans-serif; }
+  #c { position: fixed; inset: 0; display: block; }
+  #load { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 18px; opacity: 0.7; }
+  .bar { position: fixed; left: 12px; bottom: 12px; display: flex; gap: 8px; z-index: 2; }
+  .bar button { min-width: 96px; min-height: 48px; padding: 0 16px; border: 0; border-radius: 14px; background: var(--panel); color: var(--text); font: 600 15px 'Inter', sans-serif; }
+  .bar button.on, .bar button[aria-pressed="true"] { outline: 2px solid var(--accent); }
+  .lbl { padding: 6px 12px; border-radius: 12px; background: var(--panel); color: var(--text); font: 600 14px 'Inter', sans-serif; white-space: nowrap; pointer-events: none; }
+  .lbl.picked { background: var(--accent); color: #fff; }
+  .hide-labels .lbl { display: none; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<div id="load">Loading 3D model…</div>
+<canvas id="c"></canvas>
+<div class="bar">
+  <button data-view="outside" class="on">Outside</button>
+  <button data-view="plan">Floorplan</button>
+  <button data-view="top">Top</button>
+  <button data-toggle="labels">Labels</button>
+  <!-- Night mode with the room lights on. The dashboard's lights bridge
+       (house3d_lights_entity) clicks this until aria-pressed matches. -->
+  <button id="lit" aria-pressed="false">Lights</button>
+</div>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+const labels = new CSS2DRenderer();
+labels.domElement.style.cssText = 'position:fixed;inset:0;pointer-events:none';
+document.body.appendChild(labels.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(matchMedia('(prefers-color-scheme: dark)').matches ? 0x0b1020 : 0xeef1f7);
+const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 200);
+const controls = new OrbitControls(camera, canvas);
+controls.enableDamping = true;
+controls.maxPolarAngle = Math.PI / 2.05;
+
+const hemi = new THREE.HemisphereLight(0xffffff, 0x445066, 1.1);
+scene.add(hemi);
+const sun = new THREE.DirectionalLight(0xffffff, 1.4);
+sun.position.set(8, 14, 6);
+scene.add(sun);
+
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.MeshLambertMaterial({ color: 0x8fa08a }));
+ground.rotation.x = -Math.PI / 2;
+scene.add(ground);
+
+// Three generic rooms side by side: [name, x, z, width, depth, color].
+const ROOMS = [
+  ['Living Room', -3.5, 0, 5, 6, 0xc9d4ff],
+  ['Kitchen', 1.5, -1.25, 5, 3.5, 0xffe2b8],
+  ['Bedroom', 1.5, 1.75, 5, 2.5, 0xcff5dd],
+];
+const H = 2.6;
+const wallMat = new THREE.MeshLambertMaterial({ color: 0xf4f1ea });
+const roofMat = new THREE.MeshLambertMaterial({ color: 0x9a5a48 });
+const floors = [];
+const walls = [];
+const lamps = [];
+for (const [name, x, z, w, d, color] of ROOMS) {
+  const floor = new THREE.Mesh(new THREE.BoxGeometry(w, 0.1, d), new THREE.MeshLambertMaterial({ color }));
+  floor.position.set(x, 0.05, z);
+  floor.userData.room = name;
+  scene.add(floor);
+  floors.push(floor);
+  for (const [wx, wz, ww, wd] of [[x, z - d / 2, w, 0.12], [x, z + d / 2, w, 0.12], [x - w / 2, z, 0.12, d], [x + w / 2, z, 0.12, d]]) {
+    const wall = new THREE.Mesh(new THREE.BoxGeometry(ww, H, wd), wallMat);
+    wall.position.set(wx, H / 2, wz);
+    scene.add(wall);
+    walls.push(wall);
+  }
+  const div = document.createElement('div');
+  div.className = 'lbl';
+  div.textContent = name;
+  const label = new CSS2DObject(div);
+  label.position.set(x, 0.4, z);
+  floor.add(label);
+  floor.userData.label = div;
+  // One warm ceiling lamp per room, off until Lights is on.
+  const lamp = new THREE.PointLight(0xffd29a, 0, 7, 1.5);
+  lamp.position.set(x, H - 0.3, z);
+  scene.add(lamp);
+  lamps.push(lamp);
+}
+// Hip roof: a 4-sided cone turned 45°, squashed to the 10 × 6 footprint.
+const roof = new THREE.Mesh(new THREE.ConeGeometry(7.9, 2.4, 4), roofMat);
+roof.position.set(-1, H + 1.2, 0);
+roof.rotation.y = Math.PI / 4;
+roof.scale.set(1, 1, 0.6);
+scene.add(roof);
+
+const VIEWS = {
+  outside: { pos: [12, 9, 13], roof: true, walls: true },
+  plan: { pos: [6, 13, 8], roof: false, walls: true },
+  top: { pos: [0, 18, 0.01], roof: false, walls: false },
+};
+function setView(name) {
+  const v = VIEWS[name];
+  camera.position.set(...v.pos);
+  controls.target.set(-1, 0, 0);
+  roof.visible = v.roof;
+  for (const w of walls) w.visible = v.walls;
+  document.querySelectorAll('[data-view]').forEach((b) => b.classList.toggle('on', b.dataset.view === name));
+}
+document.querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));
+document.querySelector('[data-toggle="labels"]').addEventListener('click', () => document.body.classList.toggle('hide-labels'));
+setView('outside');
+
+// Lights: night sky + lamps on. Purely visual; state lives in aria-pressed.
+const dayBg = scene.background.clone();
+const litBtn = document.getElementById('lit');
+function setLit(on) {
+  litBtn.setAttribute('aria-pressed', String(on));
+  scene.background.set(on ? 0x070b18 : dayBg.getHex());
+  hemi.intensity = on ? 0.25 : 1.1;
+  sun.intensity = on ? 0.15 : 1.4;
+  for (const l of lamps) l.intensity = on ? 2.2 : 0;
+  for (const f of floors) f.material.emissive.setHex(on ? 0x3a2a10 : 0x000000);
+}
+litBtn.addEventListener('click', () => setLit(litBtn.getAttribute('aria-pressed') !== 'true'));
+
+// Tap a floor to highlight its room (drags are left to OrbitControls).
+const ray = new THREE.Raycaster();
+const ndc = new THREE.Vector2();
+let down = null;
+canvas.addEventListener('pointerdown', (e) => { down = [e.clientX, e.clientY]; });
+canvas.addEventListener('pointerup', (e) => {
+  if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 8) return;
+  ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+  ray.setFromCamera(ndc, camera);
+  const hit = ray.intersectObjects(floors, false)[0];
+  for (const f of floors) {
+    const on = !!hit && hit.object === f;
+    f.material.emissive.setHex(on ? 0x223366 : litBtn.getAttribute('aria-pressed') === 'true' ? 0x3a2a10 : 0x000000);
+    f.userData.label.classList.toggle('picked', on);
+  }
+});
+
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  renderer.setSize(w, h, false);
+  labels.setSize(w, h);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize);
+resize();
+document.getElementById('load').style.display = 'none';
+
+renderer.setAnimationLoop(() => {
+  controls.update();
+  renderer.render(scene, camera);
+  labels.render(scene, camera);
+});
+</script>
+</body>
+</html>

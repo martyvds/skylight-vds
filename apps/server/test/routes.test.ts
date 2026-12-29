@@ -65,6 +65,7 @@ function runtime(demo = false): RuntimeConfig {
     host: '127.0.0.1',
     webDist: null,
     source: 'test',
+    house3d: { path: '', allowedRoots: ['/share', '/homeassistant', '/config'], demoModel: false },
   };
 }
 

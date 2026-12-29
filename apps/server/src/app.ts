@@ -7,6 +7,7 @@ import {
   configuredEntities,
   helperEntities,
   objectId,
+  printerEntities,
   publicConfig,
   publicScreensaver,
   resolveCalendars,
@@ -31,6 +32,7 @@ import { fetchForecastWithFallback, mergeForecastDaily, type ForecastTypeCache }
 import { isAllowedPictureType, MAX_PICTURE_BYTES, pictureVersion } from './picture.js';
 import { ImageError, type PhotoSize } from './screensaver/image.js';
 import { PHOTO_ID_RE, ScreensaverService } from './screensaver/service.js';
+import { mountHouse3dRoutes } from './house3d/routes.js';
 
 /**
  * Server version from apps/server/package.json (`../package.json` from both
@@ -146,6 +148,9 @@ export interface AppDeps {
   log?: (msg: string) => void;
   /** Photo screensaver source. Defaults to one built from the config (not started). */
   screensaver?: ScreensaverService;
+  /** 3D tab: root of the vendored `three` package and the stand-in model (tests). */
+  threeRoot?: string | null;
+  house3dDemoFile?: string;
 }
 
 type Handler = (req: Request, res: Response) => Promise<unknown>;
@@ -162,6 +167,8 @@ export function createApp({
   now = Date.now,
   log = (m: string) => console.warn(m),
   screensaver = new ScreensaverService({ album: config.dashboard.screensaver.album, demo: config.demo, log }),
+  threeRoot,
+  house3dDemoFile,
 }: AppDeps) {
   const app = express();
   const d = config.dashboard;
@@ -508,6 +515,80 @@ export function createApp({
     }),
   );
 
+  /* -------------------------------- print farm -------------------------------- */
+
+  /** Raw state of an optional printer entity (null = not configured / missing). */
+  const rawState = (states: Map<string, HaState>, id: string | null) => (id ? (states.get(id)?.state ?? null) : null);
+
+  /**
+   * Print Farm rows: raw HA states per printer (status chip, progress, time
+   * left and job name are derived in the browser, apps/web/src/lib/printers.ts).
+   * `image` is a cache-busting token for /api/printers/:index/image, or null.
+   */
+  app.get(
+    '/api/printers',
+    wrap(async (_req, res) => {
+      const states = await statesFor(printerEntities(d));
+      res.json({
+        demo,
+        printers: d.printers.map((p, index) => {
+          const img = p.image_entity ? states.get(p.image_entity) : undefined;
+          // entity_picture carries a rotating access token, so its hash also
+          // refreshes the thumbnail when the cover image changes.
+          let image: string | null = null;
+          if (img && img.state !== 'unavailable') {
+            image =
+              pictureVersion(img.attributes.entity_picture) ??
+              (p.image_entity!.startsWith('camera.') ? pictureVersion(img.last_updated ?? 'camera') : null);
+          }
+          return {
+            index,
+            label: p.label,
+            status: rawState(states, p.status_entity),
+            progress: rawState(states, p.progress_entity),
+            remaining: rawState(states, p.remaining_entity),
+            task: rawState(states, p.task_entity),
+            online: rawState(states, p.online_entity),
+            error: rawState(states, p.error_entity),
+            image,
+          };
+        }),
+      });
+    }),
+  );
+
+  /**
+   * Printer thumbnail: a camera.* snapshot, or the entity_picture of an
+   * image.* entity (fetched by the HA client with the same rules as person
+   * avatars: no redirects, raster types only, size cap).
+   */
+  app.get(
+    '/api/printers/:index/image',
+    wrap(async (req, res) => {
+      const index = Number(req.params.index);
+      const printer = Number.isInteger(index) && index >= 0 ? d.printers[index] : undefined;
+      const entity = printer?.image_entity;
+      if (!entity) return res.status(404).json({ error: 'no printer image configured' });
+      let img;
+      if (entity.startsWith('camera.')) {
+        img = await ha.getCameraSnapshot(entity);
+      } else {
+        const picture = (await ha.getState(entity))?.attributes.entity_picture;
+        if (typeof picture !== 'string' || picture.trim() === '') return res.status(404).json({ error: 'no picture' });
+        img = await ha.getEntityPicture(picture);
+      }
+      if (!isAllowedPictureType(img.contentType) || img.body.length > MAX_PICTURE_BYTES) {
+        log(`[security] printer image refused for ${entity}: bad type or size`);
+        return res.status(415).json({ error: 'picture type not allowed' });
+      }
+      res.setHeader('Content-Type', img.contentType.split(';')[0]!.trim().toLowerCase());
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Security-Policy', "default-src 'none'");
+      res.setHeader('Cache-Control', 'private, max-age=300');
+      res.send(img.body);
+    }),
+  );
+
   /* -------------------------- allowlisted service proxy -------------------------- */
 
   app.post(
@@ -566,6 +647,10 @@ export function createApp({
       res.json({ ok: true, demo });
     }),
   );
+
+  /* ------------------------------- 3D house tab ------------------------------- */
+
+  mountHouse3dRoutes(app, { settings: config.house3d, threeRoot, demoFile: house3dDemoFile, log });
 
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'not found' });

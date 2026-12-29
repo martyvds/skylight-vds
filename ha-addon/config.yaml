@@ -1,5 +1,5 @@
 name: Skylight Dashboard
-version: "0.1.6"
+version: "0.1.7"
 slug: skylight_dashboard
 description: Dark glassmorphism family dashboard (calendar, to-dos, weather, controls, photo screensaver) for wall tablets, powered by Home Assistant.
 url: https://github.com/<owner>/<repo>
@@ -14,6 +14,13 @@ ingress: true
 ingress_port: 8099
 panel_icon: mdi:view-dashboard-variant
 panel_title: Dashboard
+# Read-only access for the 3D tab model (house3d_path): /share and the HA
+# config folder (mounted at /homeassistant; /config/... paths are accepted).
+map:
+  - type: share
+    read_only: true
+  - type: homeassistant_config
+    read_only: true
 ports:
   8099/tcp: 8099
 ports_description:
@@ -111,12 +118,16 @@ options:
     - entity_id: person.kid_1
       label: Kid 1
   homeInfo: []
+  home_info_title: Security
+  printers: []
   screensaver_album_url: ""
   screensaver_idle_minutes: 5
   screensaver_interval_seconds: 15
   screensaver_quiet_start: "22:00"
   screensaver_quiet_end: "06:00"
   screensaver_quiet_mode: clock
+  house3d_path: ""
+  house3d_lights_entity: ""
 schema:
   title: str
   perfMode: bool
@@ -185,9 +196,21 @@ schema:
   homeInfo:
     - entity_id: str
       label: str?
+  home_info_title: str?
+  printers:
+    - label: str
+      status_entity: str?
+      progress_entity: str?
+      remaining_entity: str?
+      task_entity: str?
+      online_entity: str?
+      error_entity: str?
+      image_entity: str?
   screensaver_album_url: str?
   screensaver_idle_minutes: int(0,1440)
   screensaver_interval_seconds: int(5,3600)
   screensaver_quiet_start: match(^[0-9]{1,2}:[0-9]{2}$)
   screensaver_quiet_end: match(^[0-9]{1,2}:[0-9]{2}$)
   screensaver_quiet_mode: list(clock|dim|off)
+  house3d_path: str?
+  house3d_lights_entity: str?
