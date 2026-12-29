@@ -20,9 +20,9 @@ ports_description:
   8099/tcp: Direct LAN access for the kiosk tablet (no HA login). Set to blank to disable.
 # Home Assistant builds add-ons using only this folder as the Docker build
 # context, but the Dockerfile needs the whole monorepo. Either publish the
-# image (see .github/workflows/addon-image.yml) and uncomment `image:`, or
-# build locally with: docker build -f ha-addon/Dockerfile .
-# image: "ghcr.io/<owner>/skylight-dashboard-{arch}"
+# image (see .github/workflows/addon-image.yml), or build locally with:
+# docker build -f ha-addon/Dockerfile .
+image: "ghcr.io/martyvds/skylight-dashboard-{arch}"
 options:
   title: Family Dashboard
   perfMode: false
