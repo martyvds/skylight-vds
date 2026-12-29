@@ -17,6 +17,7 @@ export function runtimeFor(dashboard: DashboardConfig, restBase = 'http://homeas
     host: '127.0.0.1',
     webDist: null,
     source: 'test',
+    house3d: { path: dashboard.house3dPath, allowedRoots: ['/share', '/homeassistant', '/config'], demoModel: false },
   };
 }
 

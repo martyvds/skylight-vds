@@ -33,6 +33,8 @@ COPY apps/web/package.json apps/web/
 RUN npm ci --omit=dev --no-audit --no-fund -w apps/server \
  && npm cache clean --force
 COPY --from=build /src/apps/server/dist apps/server/dist
+# Generic stand-in 3D model served in demo mode (house3d/source.ts: ../../demo).
+COPY --from=build /src/apps/server/demo apps/server/demo
 COPY --from=build /src/apps/web/dist web
 COPY ha-addon/run.sh /run.sh
 RUN chmod +x /run.sh

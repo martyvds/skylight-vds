@@ -1,5 +1,44 @@
 # Changelog
 
+## 0.1.7
+
+### Added
+
+- **3D house tab.** Show your own 3D house model (a self-contained three.js
+  HTML file) on the 3D tab. Copy it to `/share` (e.g.
+  `/share/skylight/house.html`) or your config folder (e.g.
+  `/config/www/house.html`) and set the new `house3d_path` option. The add-on
+  now maps `share` and the Home Assistant config folder read-only for this.
+- Works offline: three.js from a CDN is replaced by a bundled copy
+  (0.160.0), Google Fonts are replaced by the tablet's own font, and newer CSS
+  (`light-dark()`) and JavaScript features are adapted for the tablets'
+  browsers.
+- Orbit and zoom with your fingers; tap a room label to highlight it.
+  Rendering pauses while the screensaver shows, and using the model keeps
+  the screensaver away. Tablets without WebGL2 show a friendly message.
+- Without a model the tab explains how to add one. Demo mode shows a simple
+  sample house.
+
+- **Print Farm card.** List your 3D printers under the new `printers`
+  option (entity names from the ha-bambulab integration) to see each one's
+  state, progress, time left with the finish time, and job name on the Home
+  view. Status only; idle and offline printers take one compact line.
+- **Security card.** The Home view's status card (garage doors, locks,
+  safety) is now called **Security** and sits under Weather. Rename it with
+  the new `home_info_title` option.
+- **3D lights.** Set `house3d_lights_entity` to an on/off entity and your
+  3D model's Lights toggle follows it (the model needs a button with
+  `id="lit"` and `aria-pressed`).
+
+### Changed
+
+- The Home view no longer has a controls card; scenes, lights and climate
+  are on the Controls tab. Print Farm takes the bottom-right slot.
+
+### Coming later
+
+- Rooms that light up from Home Assistant states.
+
 ## 0.1.6
 
 ### Added

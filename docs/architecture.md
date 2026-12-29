@@ -150,6 +150,8 @@ dropped and retried.
 | `GET /api/persons/:id/picture` | avatar proxy (configured `person.*` only, by entity id or object id; see Security) |
 | `GET /api/screensaver` | `{ enabled, idleMinutes, intervalSeconds, interval, quiet { start, end, mode }, source, photos [{ id, w, h }], updatedAt, error }`, see [Photo screensaver](#photo-screensaver); never Apple URLs |
 | `GET /api/screensaver/photo/:id` | resized album photo (`?size=thumb` ~320 px, `?size=blur` 48 px fill, default <= 1280 px), opaque ids only |
+| `GET /api/printers` | Print Farm: `printers[] { index, label, status, progress, remaining, task, online, error, image }` (raw HA states, null = not configured; `image` = version token or null). Chip / progress / time left are derived in `apps/web/src/lib/printers.ts` |
+| `GET /api/printers/:index/image` | printer thumbnail: `camera.*` snapshot or the `entity_picture` of an `image.*` entity (same fetch rules as avatars; raster only) |
 | `GET /api/controls` | `scenes`, `lights`, `fans`, `media_players`, `climate`, `covers`, `locks`, `obstruction_sensors` |
 | `POST /api/ha/service` | allowlisted service proxy (see Security) |
 | `WS /ws` | `snapshot` then `state` messages, configured entities only |
@@ -162,13 +164,13 @@ dropped and retried.
 
   | Tab | View | Helper option |
   |---|---|---|
-  | Home | `DashboardView` (v1 cards) | `Home` |
+  | Home | `DashboardView` (Weather + Security, calendar, To-do + Print Farm) | `Home` |
   | Calendar | `CalendarView` (toolbar + Day / Week / Month, per-day weather) | `Calendar` |
   | Chores | `ChoresView` (all to-do lists side by side) | `Chores` |
   | Cameras | `CamerasView` (snapshot grid, tap to enlarge) | `Cameras` |
   | Photos | `PhotosView` (album grid, viewer, Play slideshow; local only) | n/a |
   | Controls | `ControlsView` (scenes, climate, lights, fans, garage, locks, media) | `Controls` |
-  | 3D | `FloorplanView` (v2 stub, local only) | n/a |
+  | 3D | `FloorplanView` (house3d iframe, local only) | n/a |
 
   Seven labeled tabs don't fit beside the clock in a 1280px header, so they live
   in an 84px vertical rail (`components/TabRail.tsx`, 64px-tall tabs) with
@@ -225,7 +227,13 @@ dropped and retried.
     restored (after drilling into a day) and popovers close.
 - `src/widgets/`: `weather`, `calendar` (Home agenda card), `calendarViews` (Calendar tab bodies), `todos`
   (`useTodos` shared with Chores), `controls` (`useControls` + sections shared
-  by the Home card and Controls view), `ha-controls`, `home-info`.
+  by the Controls view and the lock tiles), `home-info` (Security card,
+  title `home_info_title`), `printers` (Print Farm card).
+- Home view layout (1280×720, 632 px of content height): left column
+  Weather (content height) + Security (rest; up to 6 tiles as full-width
+  rows, more as a 2-column grid), middle the agenda, right To-do (rest) +
+  Print Farm (content height, at most half the column). There is no controls
+  card on Home; scenes, lights and climate live on the Controls tab.
 - Garage open/close and unlock need a second tap to confirm.
 - `src/lib/useResource.ts` handles stale-while-revalidate fetches backed by `localStorage`.
   Cached data renders instantly (**Stale**) and stays visible when the BFF is
@@ -546,9 +554,36 @@ other one is tried, so either link works for either kind of album.
 - Public repo hygiene: no tokens, private IPs, MAC addresses or personal
   names in tracked files (CI runs an IP/MAC grep).
 
-## v2: 3D floor plan
+## 3D house tab (0.1.7)
 
-The `FloorplanView` slot is reserved. Plan:
+`FloorplanView` fetches `api/house3d/status` and, when a model is available,
+renders `<iframe src="api/house3d/model">` (same origin, relative URL for
+ingress). The BFF (`apps/server/src/house3d/`) validates `house3d_path`
+(`path.ts`: allowed roots, no `..`, realpath containment, `/config` →
+`/homeassistant` fallback), rewrites the HTML (`rewrite.ts`: CDN three.js →
+`./vendor/three/...` served from the pinned `three` dependency, Google Fonts
+removed, `light-dark()` lowered, polyfills + WebGL2 check + bridge injected)
+and serves sibling files under `assets/`. Demo mode serves
+`apps/server/demo/house3d-demo.html`.
+
+Bridge messages (`apps/web/src/lib/house3d.ts` ↔ the injected script):
+parent → iframe `house3d:pause` / `house3d:resume` (screensaver active or page
+hidden); iframe → parent `house3d:ready` (parent re-sends the current state),
+`house3d:activity` (→ `useScreensaver().noteActivity()`), `house3d:error`
+(→ "3D not supported" card), `house3d:state`. With `house3d_lights_entity`
+set, the parent posts `{ type: 'lights', on }` (also accepted:
+`house3d:lights`) when the entity is `on`/`off` (live state from `/ws`,
+cached in `LiveClient`) and again after every `house3d:ready`; other states
+send nothing. The iframe side clicks `#lit` / `[data-lights-toggle]` (at
+most 4 times) until its `aria-pressed` matches, remembering the wanted state
+until the button exists. The entity is streamed read-only (not in the
+service allowlist), like the printer entities. The iframe side gates
+`requestAnimationFrame`, so `setAnimationLoop` stops without model changes.
+Leaving the tab unmounts the iframe and releases the WebGL context.
+
+## v2: 3D floor plan (live states)
+
+The model now comes from the user (above). Still planned:
 
 1. **Model:** a low-poly glTF of the home (walls extruded from a 2D plan,
    one mesh per room), shipped as a static asset (< 1 MB, Draco/meshopt

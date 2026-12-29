@@ -3,6 +3,109 @@
 All notable changes to this project. The Home Assistant add-on changelog
 shown in the HA UI lives in [`ha-addon/CHANGELOG.md`](ha-addon/CHANGELOG.md).
 
+## 0.1.7
+
+- **Home view layout.** The left column is now Weather with the
+  **Security** card directly under it; the "Home controls" card is gone from
+  Home (scenes, lights and climate stay on the Controls tab, which is
+  unchanged) and `widgets/ha-controls.tsx` was removed. The right column is
+  To-do with the new **Print Farm** card in the bottom-right slot (where the
+  status card used to be). Security takes the rest of its column and shows
+  up to 6 tiles as full-width rows (label left, state right; more tiles
+  switch to the 2-column grid), so 3 locks + 2 garage doors + Safety fit
+  without scrolling at 1280×720. Status-only lock tiles are 44 px like the
+  other tiles; tappable ones keep the 48 px touch target.
+- **`home_info_title`** (default `Security`; empty falls back to
+  `Security`): title of the status card, previously hardcoded "Home".
+  `/api/config` gains `home_info_title`.
+- **Print Farm card (`printers`).** New option `printers: []`, each
+  `{ label, status_entity?, progress_entity?, remaining_entity?,
+  task_entity?, online_entity?, error_entity?, image_entity? }` (sensor /
+  binary_sensor / image or camera domains are validated). Status only, no
+  buttons: a chip per printer (Printing, Preparing, Paused, Finished, Idle,
+  Error, Offline; `online_entity: off` → Offline, `error_entity: on` →
+  Error, then the ha-bambulab status), and while a job is on the printer a
+  progress bar with %, time left + local ETA and the job name. Idle/offline
+  rows are compact. `apps/web/src/lib/printers.ts` holds the pure helpers
+  (`normalizePrinterState`, `formatRemainingTime`: minutes or timestamps,
+  null for 0 / negative / unknown so "0m left" never shows). New routes
+  `GET /api/printers` and `GET /api/printers/:index/image` (camera snapshot
+  or `image.*` entity_picture through the avatar fetch rules, raster only).
+  Printer entities are streamed over `/ws` but are not in the service
+  allowlist. `/api/config` gains `printers`.
+- **3D lights bridge (`house3d_lights_entity`).** Optional entity (any
+  domain) whose `on`/`off` state the 3D tab posts to the model as
+  `{ type: 'lights', on }` (on change and after `house3d:ready`). The
+  injected bridge also accepts `house3d:lights`, finds `#lit` or
+  `[data-lights-toggle]`, and clicks it (at most 4 times) until
+  `aria-pressed` matches; before the DOM is ready the wanted state is kept.
+  The demo model gained a Lights toggle (night sky + room lamps), and the
+  demo config points `house3d_lights_entity` at `light.living_room`.
+  `LiveClient` now caches the last state per entity (`useEntityState`).
+- **Demo data.** Demo mode shows the Security card status-only
+  (`locks_controls: false`, no telemetry): Front Door, Back Door and Garage
+  Door locks, Main Garage and Small Garage doors, and the Safety summary,
+  plus two generic printers (Printer 1 printing 47 % with 83 minutes left,
+  Printer 2 idle).
+- **3D house tab.** The 3D tab (`FloorplanView`, previously a stub) shows a
+  user-supplied, self-contained three.js HTML model in a same-origin iframe
+  inside the normal dashboard chrome. New option `house3d_path` (default
+  empty) with the add-on's new read-only `share` and `homeassistant_config`
+  folder mappings. Path rules (`apps/server/src/house3d/path.ts`): absolute
+  POSIX path, no NUL or `..`, `.html`/`.htm`, inside `/share`,
+  `/homeassistant` or `/config` (`HOUSE3D_ALLOWED_ROOTS` overrides), and the
+  real path must stay inside the real path of its root (no symlink escapes).
+  `/config/...` falls back to `/homeassistant/...` when only the latter
+  exists. `HOUSE3D_PATH` overrides the option. Without a model the tab shows
+  "No house model configured" (or "House model file not found") with setup
+  steps.
+- **BFF routes** (`apps/server/src/house3d/`): `GET /api/house3d/status`
+  (`{ configured, available, demo, reason? }`, never a path),
+  `/api/house3d/model` (rewritten HTML, `no-store`),
+  `/api/house3d/assets/*` (files next to the model only: realpath
+  containment, no dotfiles, extension allowlist) and
+  `/api/house3d/vendor/three/*`. `/api/config` gains
+  `house3d: { configured, available, demo }`.
+- **Offline Three.js.** `three@0.160.0` is a server dependency and is served
+  from `node_modules` (allowlist: `build/three.module.js`,
+  `build/three.core.js`, `examples/jsm/**/*.js`; one-day cache). Import map
+  and inline-module CDN URLs (jsDelivr, unpkg, esm.sh, Skypack, JSPM) for
+  `three` and `three/addons/` / `three/examples/jsm/` are rewritten to
+  relative `./vendor/three/...` URLs, which also resolve under HA ingress.
+  Google Fonts `<link>`s and `@import`s are removed; the requested families
+  become `@font-face` aliases of local system fonts.
+- **Chrome 95 / WebView 109 compatibility.** CSS `light-dark(a, b)`
+  (Chrome 123+) is rewritten to `a` plus `prefers-color-scheme: dark` and
+  `:root[data-theme="dark"|"light"]` overrides. Guarded polyfills for
+  `Array/String.prototype.at`, `findLast`, `findLastIndex`, `Object.hasOwn`
+  and `structuredClone` are injected before any module script, as is a
+  WebGL2 check that shows "3D view is not supported on this device" and
+  posts `house3d:error` to the dashboard, which then shows a fallback card.
+  `touch-action: none` on the canvas for orbit/zoom gestures.
+- **Pause/resume and screensaver bridge.** The injected bridge wraps
+  `requestAnimationFrame` / `cancelAnimationFrame`, so
+  `renderer.setAnimationLoop()` stops without touching the model's code
+  while the dashboard sends `house3d:pause` (screensaver showing or page
+  hidden) or the iframe's document is hidden, and resumes on
+  `house3d:resume`. Touches, wheel and keys in the model are forwarded as
+  `house3d:activity` and restart the screensaver idle countdown
+  (`ScreensaverProvider` now exposes `active` and `noteActivity()`). Tapping a
+  room label (`.lbl`) shows a brief highlight ring. Leaving the tab unmounts
+  the iframe and frees its WebGL context.
+- **Demo model.** Demo mode serves a generic three-room stand-in
+  (`apps/server/demo/house3d-demo.html`: Living Room, Kitchen, Bedroom) that
+  deliberately uses a CDN import map, Google Fonts and `light-dark()`, so
+  the whole rewrite/vendoring/bridge pipeline runs in demo mode too
+  (`HOUSE3D_DISABLE_DEMO=1` turns it off). The Docker image copies
+  `apps/server/demo`.
+- Tests: `apps/server/test/house3d.test.ts` (path rules, `/config`
+  fallback, symlink escapes, rewriting, the bridge script against a fake
+  window, vendor/asset traversal, status/model routes incl. demo) and
+  `apps/web/test/floorplan.test.tsx` (placeholders, iframe, pause/resume,
+  activity forwarding).
+- Future work: tint rooms from Home Assistant states (lights, climate,
+  doors) through the existing `/ws` stream.
+
 ## 0.1.6
 
 - **Photo screensaver from an iCloud shared album.** New options

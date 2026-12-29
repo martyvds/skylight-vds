@@ -416,9 +416,14 @@ describe('entity categories (new shape)', () => {
     const rc = loadConfig({ env: {}, cwd: '/empty', ...fakeFs({}) });
     const d = rc.dashboard;
     expect(d.weather!.entity_id).toBe('weather.home_nws');
-    for (const l of [d.scenes, d.covers, d.locks, d.obstruction_sensors, d.cameras, d.lights, d.fans, d.media_players, d.climate, d.telemetry_sensors, d.safety_sensors, d.persons]) {
+    for (const l of [d.scenes, d.covers, d.locks, d.obstruction_sensors, d.cameras, d.lights, d.fans, d.media_players, d.climate, d.safety_sensors, d.persons, d.printers]) {
       expect(l.length).toBeGreaterThan(0);
     }
+    // The Security card is status-only in demo mode: 3 locks + 2 garage doors + Safety, no telemetry.
+    expect(d.locks).toHaveLength(3);
+    expect(d.covers).toHaveLength(2);
+    expect(d.telemetry_sensors).toEqual([]);
+    expect(d.locks_controls).toBe(false);
     expect(Object.values(d.helpers).every((v) => v !== null)).toBe(true);
   });
 });

@@ -10,6 +10,7 @@ import type { HaClient } from './ha/types.js';
 import { attachLiveSocket } from './ws.js';
 import { DiskCache, resolveCacheDir } from './screensaver/cache.js';
 import { ScreensaverService } from './screensaver/service.js';
+import { house3dWarning, resolveHouse3dSource } from './house3d/source.js';
 
 function defaultWebDist(): string | null {
   const here = path.dirname(fileURLToPath(import.meta.url));
@@ -32,6 +33,8 @@ async function main() {
   const ha = createHaClient(config);
   const ss = config.dashboard.screensaver;
   for (const w of ss.warnings) console.warn(`[config] ${w}`);
+  const h3w = house3dWarning(config.house3d);
+  if (h3w) console.warn(`[config] ${h3w}`);
   const screensaver = new ScreensaverService({
     album: ss.album,
     demo: config.demo,
@@ -59,6 +62,8 @@ async function main() {
     console.log(`[server] HA mode: ${config.ha.mode}${config.demo ? ' (demo data)' : ''}`);
     console.log(`[server] web: ${config.webDist ?? 'not served (dev mode)'}`);
     console.log(`[server] screensaver photos: ${screensaver.source}`);
+    const h3 = resolveHouse3dSource(config.house3d);
+    console.log(`[server] 3D model: ${h3.demo ? 'demo stand-in' : h3.available ? 'configured' : (h3.reason ?? 'unavailable')}`);
   });
 
   const shutdown = () => {

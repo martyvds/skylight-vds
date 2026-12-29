@@ -72,13 +72,23 @@ telemetry_sensors: [{ entity_id: sensor.outdoor_temperature }]
 safety_sensors: [{ entity_id: binary_sensor.smoke_detector }]
 persons: [{ entity_id: person.parent_1 }]
 homeInfo: []
+home_info_title: Security        # title of the Home view's status card (empty = Security)
+printers: []                     # Print Farm card, see below
 screensaver_album_url: ""        # public iCloud shared album link (empty = no photos)
 screensaver_idle_minutes: 5      # 0 = only via the helper / Play slideshow
 screensaver_interval_seconds: 15
 screensaver_quiet_start: "22:00"
 screensaver_quiet_end: "06:00"
 screensaver_quiet_mode: clock    # clock | dim | off
+house3d_path: ""                 # 3D tab model, e.g. /share/skylight/house.html (empty = none)
+house3d_lights_entity: ""        # entity that drives the model's Lights toggle (empty = none)
 ```
+
+**Home view.** Weather sits top left with the **Security** card under it
+(garage doors, locks and a Safety summary; rename it with
+`home_info_title`). The calendar is in the middle, and To-do and the
+**Print Farm** card are on the right. Scenes, lights and climate are on the
+**Controls** tab (the Home view no longer has a controls card).
 
 **Weather.** NWS weather entities only provide `twice_daily` (day + night)
 and `hourly` forecasts, which is why `twice_daily` is the default. If the
@@ -108,7 +118,32 @@ are. A green ring means home; otherwise the avatar is dimmed and shows
 word of the person's name in HA is used. Pictures are fetched by the add-on,
 so the tablet never needs a Home Assistant login.
 
-**Locks.** Locks show on the Home card next to the garage door as Locked
+**Print Farm.** A status-only card with one row per 3D printer: a chip
+(Printing, Preparing, Paused, Finished, Idle, Error or Offline) and, while a
+job is on the printer, a progress bar, the time left with the finish time
+("1h 23m left · 6:23 PM") and the job name. Idle and offline printers get a
+compact one-line row. Every entity is optional; the names below are what
+the ha-bambulab integration
+creates:
+
+```yaml
+printers:
+  - label: Printer 1
+    status_entity: sensor.printer_1_print_status      # idle, prepare, running, pause, finish, failed, offline, …
+    progress_entity: sensor.printer_1_print_progress  # percent
+    remaining_entity: sensor.printer_1_remaining_time # minutes (or an end timestamp)
+    task_entity: sensor.printer_1_task_name
+    online_entity: binary_sensor.printer_1_online     # off = Offline
+    error_entity: binary_sensor.printer_1_print_error # on = Error
+    image_entity: image.printer_1_cover_image         # optional thumbnail (image.* or camera.*)
+```
+
+The card updates live. A remaining time of 0 (what ha-bambulab reports when
+idle) is never shown. Printer entities are display-only: the add-on never
+calls services on them. Without printers the card says "No printers
+configured".
+
+**Locks.** Locks show on the Security card next to the garage doors as Locked
 (green), Unlocked (amber), Jammed (red) or Unavailable (dimmed). With
 `locks_controls: true` (the default) tap a lock tile to lock it. Unlocking
 always asks first ("Unlock Front Door?") and cancels itself after about 10
@@ -151,6 +186,45 @@ If the link isn't a shared album link, the log says so and photos stay off.
 arrows, ✕ to close. **Play slideshow** starts the screensaver now. Browsing
 counts as activity, so the screensaver waits until nobody has touched the
 screen for `screensaver_idle_minutes`.
+
+**3D tab.** Shows your own 3D house model: a single, self-contained HTML
+page that uses [three.js](https://threejs.org/) (for example a model you
+built or generated with an import map, `OrbitControls` and room labels).
+
+1. Copy the file to the Home Assistant host, either into the **share**
+   folder, e.g. `/share/skylight/house.html`, or into the config folder,
+   e.g. `/config/www/house.html` (the add-on sees the config folder as
+   `/homeassistant`; both `/config/...` and `/homeassistant/...` work). The
+   add-on mounts both folders read-only.
+2. Set `house3d_path` to that absolute path and restart the add-on.
+
+Rules: the path must end in `.html` or `.htm`, must not contain `..`, and
+must stay inside `/share` or the config folder (symlinks pointing elsewhere
+are refused). The tab says **No house model configured** while the option
+is empty and **House model file not found** if the file is missing.
+
+The tablets are offline-friendly: three.js loaded from jsDelivr, unpkg,
+esm.sh or Skypack (import map or inline module) is replaced by a copy
+bundled with the add-on (0.160.0, so pin your model to `three@0.160.0` for
+best results), Google Fonts links are dropped in favour of the tablet's own
+sans-serif font, and CSS `light-dark()` is rewritten for the tablets'
+older browsers. Images, textures or glTF files next to the HTML file are
+served too: reference them relatively in HTML/CSS (`floor.png`), or as
+`assets/<file>` from JavaScript loaders. Only common model, image, font,
+media, `.js`, `.css` and `.json` files are served, never hidden files.
+
+Rendering pauses while the screensaver shows and when you switch to another
+tab (the model is unloaded, freeing GPU memory). Orbiting and zooming the
+model count as activity, so the screensaver waits while someone is using it.
+Tablets without WebGL2 show "3D not supported on this device" instead.
+
+**3D lights.** Set `house3d_lights_entity` to any on/off entity (for example
+`light.living_room` or an `input_boolean`) to mirror it onto your model's
+Lights toggle. The model needs a button with `id="lit"` (or a
+`data-lights-toggle` attribute) whose `aria-pressed` is `"true"` when its
+lights are on; the dashboard clicks it until it matches the entity. Other
+states (unknown, unavailable) leave the model alone. The entity is
+read-only here: the 3D tab never switches your real lights.
 
 The `active_view` input_select should have exactly the options `Home`,
 `Calendar`, `Chores`, `Cameras`, `Controls`. Photos and 3D are local to the

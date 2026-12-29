@@ -133,6 +133,22 @@ persons:                 # person.*
 
 # --- Extra status tiles (optional, any domain) ------------------------------
 homeInfo: []
+# Title of the Home view's status card (garage doors, locks, safety).
+home_info_title: Security
+
+# --- Print Farm card (Home view, bottom right; status only) -----------------
+# One row per printer. Every entity is optional; names below follow the
+# ha-bambulab integration. remaining_entity may be minutes or a timestamp.
+# image_entity (image.* or camera.*) adds a small cover thumbnail.
+printers: []
+#  - label: Printer 1
+#    status_entity: sensor.printer_1_print_status        # idle, prepare, running, pause, finish, failed, …
+#    progress_entity: sensor.printer_1_print_progress    # %
+#    remaining_entity: sensor.printer_1_remaining_time   # minutes
+#    task_entity: sensor.printer_1_task_name
+#    online_entity: binary_sensor.printer_1_online       # off = Offline
+#    error_entity: binary_sensor.printer_1_print_error   # on = Error
+#    image_entity: image.printer_1_cover_image
 
 # --- Photo screensaver + Photos tab -----------------------------------------
 # A PUBLIC iCloud shared album link (Photos app → shared album → People /
@@ -148,3 +164,10 @@ screensaver_interval_seconds: 15   # seconds per photo
 screensaver_quiet_start: "22:00"   # quiet hours (may wrap midnight)
 screensaver_quiet_end: "06:00"
 screensaver_quiet_mode: clock      # clock = dimmed clock only | dim = dimmed photos | off
+
+# --- 3D tab -----------------------------------------------------------------
+# Self-contained house model HTML inside /share or the HA config folder.
+house3d_path: ""
+# Optional entity (light.*, switch.*, input_boolean.*, …) mirrored onto the
+# model's Lights toggle (#lit or [data-lights-toggle]); read-only.
+house3d_lights_entity: ""

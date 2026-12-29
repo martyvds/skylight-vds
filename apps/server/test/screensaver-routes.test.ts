@@ -21,6 +21,7 @@ function demoRuntime(raw: Record<string, unknown> = DEMO_DASHBOARD_RAW): Runtime
     host: '127.0.0.1',
     webDist: null,
     source: 'test',
+    house3d: { path: '', allowedRoots: ['/share', '/homeassistant', '/config'], demoModel: false },
   };
 }
 
