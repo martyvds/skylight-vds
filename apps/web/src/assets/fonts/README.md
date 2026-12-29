@@ -1,6 +1,6 @@
 # Screensaver font
 
-`fraunces-soft.woff2` is a subset of **Fraunces** by The Fraunces Project
+The screensaver font (embedded as a base64 `data:` URL in `apps/web/src/index.css`) is a subset of **Fraunces** by The Fraunces Project
 Authors (<https://github.com/undercasetype/Fraunces>), licensed under the SIL
 Open Font License 1.1 (see `OFL.txt`). Source:
 `ofl/fraunces/Fraunces[SOFT,WONK,opsz,wght].ttf` from google/fonts.
