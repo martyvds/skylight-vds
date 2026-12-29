@@ -82,6 +82,16 @@ describe('normalizeConfig', () => {
     expect(c.calendarDays).toBe(3);
   });
 
+  it('calendar_idle_reset_minutes defaults to 5, accepts 0 (off) and rejects bad values', () => {
+    expect(normalizeConfig({}).calendarIdleResetMinutes).toBe(5);
+    expect(normalizeConfig({ calendar_idle_reset_minutes: null }).calendarIdleResetMinutes).toBe(5);
+    expect(normalizeConfig({ calendar_idle_reset_minutes: 0 }).calendarIdleResetMinutes).toBe(0);
+    expect(normalizeConfig({ calendar_idle_reset_minutes: 15 }).calendarIdleResetMinutes).toBe(15);
+    for (const v of [-1, 1.5, 1441, 'five']) {
+      expect(() => normalizeConfig({ calendar_idle_reset_minutes: v }), String(v)).toThrow(ConfigError);
+    }
+  });
+
   it('rejects malformed entity ids', () => {
     expect(() => normalizeConfig({ todos: [{ entity: 'not an entity' }] })).toThrow(ConfigError);
   });

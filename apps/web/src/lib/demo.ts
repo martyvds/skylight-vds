@@ -46,6 +46,7 @@ export function demoConfig(): UiConfig {
     calendars: CALS,
     calendarsAuto: false,
     calendarDays: 7,
+    calendarIdleResetMinutes: 5,
     todos: [
       { ...e('todo.kid_1_daily', 'Kid 1'), person: 'Kid 1' },
       { ...e('todo.kid_2_daily', 'Kid 2'), person: 'Kid 2' },
@@ -138,33 +139,47 @@ export function demoWeather(): WeatherData {
   };
 }
 
-export function demoCalendar(): CalendarData {
-  const ev = (cal: number, day: number, hour: number, summary: string) => ({
-    id: `${CALS[cal]!.entity_id}:${day}:${hour}`,
-    calendar: CALS[cal]!.entity_id,
-    label: CALS[cal]!.label,
-    color: CALS[cal]!.color,
-    summary,
-    start: dayAt(day, hour).toISOString(),
-    end: dayAt(day, hour + 1).toISOString(),
-    allDay: false,
-    location: null,
-  });
-  return {
-    demo: true,
-    start: dayAt(0, 0).toISOString(),
-    end: dayAt(7, 0).toISOString(),
-    events: [
-      ev(1, 0, 9, 'Team standup'),
-      ev(2, 0, 16, 'Soccer practice'),
-      ev(0, 0, 18, 'Family dinner'),
-      ev(3, 1, 16, 'Swim class'),
-      ev(2, 2, 15.5, 'Piano lesson'),
-      ev(0, 5, 10, 'Weekend outing'),
-    ],
-    errors: [],
-    calendars: CALS,
-  };
+/**
+ * Client-side fallback events. Without a range: the next 7 days (Home card).
+ * With a range: a simple weekly schedule across it (Calendar view).
+ */
+export function demoCalendar(rangeStart?: Date, rangeEnd?: Date): CalendarData {
+  const start = rangeStart ?? dayAt(0, 0);
+  const end = rangeEnd ?? dayAt(7, 0);
+  const weekly: Array<[number, number, number, string, string | null]> = [
+    // [weekday, calendar index, hour, summary, location]
+    [1, 1, 9, 'Team standup', 'Video call'],
+    [2, 2, 16, 'Soccer practice', 'Field 2'],
+    [0, 0, 18, 'Family dinner', null],
+    [1, 3, 16, 'Swim class', 'Community pool'],
+    [3, 2, 15.5, 'Piano lesson', null],
+    [6, 0, 10, 'Weekend outing', 'City park'],
+    [6, 2, 9, 'Soccer game', 'Field 1'],
+    [6, 1, 12, 'Grocery run', null],
+    [6, 3, 14, 'Playdate', null],
+  ];
+  const events: CalendarData['events'] = [];
+  for (let d = new Date(start.getFullYear(), start.getMonth(), start.getDate()); d < end; d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1)) {
+    for (const [wd, cal, hour, summary, location] of weekly) {
+      if (d.getDay() !== wd) continue;
+      const s = new Date(d.getFullYear(), d.getMonth(), d.getDate(), Math.floor(hour), Math.round((hour % 1) * 60));
+      const c = CALS[cal]!;
+      events.push({
+        id: `${c.entity_id}:${localDayKey(d)}:${hour}`,
+        calendar: c.entity_id,
+        label: c.label,
+        color: c.color,
+        summary,
+        start: s.toISOString(),
+        end: new Date(s.getTime() + 3600_000).toISOString(),
+        allDay: false,
+        location,
+        description: null,
+      });
+    }
+  }
+  events.sort((x, y) => new Date(x.start).getTime() - new Date(y.start).getTime());
+  return { demo: true, start: start.toISOString(), end: end.toISOString(), events, errors: [], calendars: CALS };
 }
 
 export function demoTodos(): TodosData {

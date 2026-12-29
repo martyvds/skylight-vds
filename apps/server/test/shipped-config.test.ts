@@ -74,10 +74,31 @@ describe('ha-addon/config.yaml', () => {
     expect(addon.schema.calendars_exclude).toEqual(['str']);
   });
 
-  it('is version 0.1.2 with a matching changelog entry', () => {
-    expect(addon.version).toBe('0.1.2');
-    const changelog = fs.readFileSync(path.join(ROOT, 'ha-addon/CHANGELOG.md'), 'utf8');
-    expect(changelog).toMatch(/^## 0\.1\.2/m);
+  it('is version 0.1.3 with matching changelog entries and package versions', () => {
+    expect(addon.version).toBe('0.1.3');
+    for (const f of ['ha-addon/CHANGELOG.md', 'CHANGELOG.md']) {
+      expect(fs.readFileSync(path.join(ROOT, f), 'utf8'), f).toMatch(/^## 0\.1\.3/m);
+    }
+    for (const f of ['package.json', 'apps/server/package.json', 'apps/web/package.json']) {
+      expect(JSON.parse(fs.readFileSync(path.join(ROOT, f), 'utf8')).version, f).toBe(addon.version);
+    }
+    const lock = JSON.parse(fs.readFileSync(path.join(ROOT, 'package-lock.json'), 'utf8'));
+    expect(lock.version).toBe(addon.version);
+    for (const k of ['', 'apps/server', 'apps/web']) expect(lock.packages[k].version, k || 'root').toBe(addon.version);
+  });
+
+  it('labels the image with the build version, not a hardcoded one', () => {
+    const dockerfile = fs.readFileSync(path.join(ROOT, 'ha-addon/Dockerfile'), 'utf8');
+    expect(dockerfile).toMatch(/io\.hass\.version="\$\{BUILD_VERSION\}"/);
+    const workflow = fs.readFileSync(path.join(ROOT, '.github/workflows/addon-image.yml'), 'utf8');
+    expect(workflow).toContain('BUILD_VERSION=${{ steps.ver.outputs.version }}');
+  });
+
+  it('exposes calendar_idle_reset_minutes (default 5, 0 disables)', () => {
+    expect(addon.options.calendar_idle_reset_minutes).toBe(5);
+    expect(addon.schema.calendar_idle_reset_minutes).toBe('int(0,1440)');
+    expect(normalizeConfig(addon.options).calendarIdleResetMinutes).toBe(5);
+    expect(normalizeConfig(example).calendarIdleResetMinutes).toBe(5);
   });
 
   it('defaults the forecast to twice_daily and calendar auto-discovery off', () => {

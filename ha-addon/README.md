@@ -37,6 +37,7 @@ weather:
   entity_id: weather.home_nws
   forecast: twice_daily  # twice_daily (default) | daily | hourly
 calendarDays: 7
+calendar_idle_reset_minutes: 5   # Calendar tab returns to today after 5 idle minutes (0 = off)
 calendars_auto: false    # true: show every calendar.* entity in HA
 calendars_exclude: []    # calendar.* ids to hide in auto mode
 calendars:
@@ -84,6 +85,14 @@ Calendars you add to HA later appear on the next calendar refresh, no
 add-on restart needed. Use `calendars_exclude` to hide some. Anything listed
 under `calendars` is always shown, even if it's also excluded, and its
 `label`/`color` take precedence.
+
+**Calendar tab.** A toolbar across the top has a **Week ▾** picker (Day /
+Week / Month), **Filter** (hide or show calendars; a badge shows how many are
+hidden), and **<  Today  >** to move by a day, week or month. Tap a day in
+the Week or Month view to open it in Day view, which lists times, locations
+and notes. The picked view is remembered on the screen. After
+`calendar_idle_reset_minutes` (default 5) without a touch the calendar jumps
+back to today and closes any open menu; set it to `0` to turn that off.
 
 The `active_view` input_select should have exactly the options `Home`,
 `Calendar`, `Chores`, `Cameras`, `Controls`.

@@ -75,7 +75,8 @@ List items use `entity_id` (the legacy `entity` key still works as an alias).
 | `title`, `defaultView` | Header title, initial tab (`home` / `calendar` / `chores` / `cameras` / `controls` / `floorplan`) |
 | `perfMode` | Disable backdrop blur on slow GPUs (also `?perf=1`) |
 | `weather.entity_id` | one `weather.*` entity + `forecast: twice_daily\|daily\|hourly` (default `twice_daily`, falls back to what the entity supports) |
-| `calendars`, `calendarDays` | `calendar.*` with `label` + `color`, look-ahead window |
+| `calendars`, `calendarDays` | `calendar.*` with `label` + `color`, look-ahead window (Home card) |
+| `calendar_idle_reset_minutes` | Calendar tab: minutes without a touch before the date jumps back to today, keeping the Day/Week/Month choice (default 5, `0` = off) |
 | `calendars_auto`, `calendars_exclude` | also show every other `calendar.*` in HA (default off), minus excludes; explicit `calendars` always win |
 | `todos` | `todo.*` with `label` and optional `person` (Chores tab) |
 | `scenes` | `scene.*` buttons |

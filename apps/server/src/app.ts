@@ -24,9 +24,10 @@ import {
   type CalendarEventOut,
 } from './format.js';
 import { HaError, type HaClient, type HaState, type TodoStatus } from './ha/types.js';
+import { resolveCalendarRange } from './calendarRange.js';
 import { fetchForecastWithFallback, mergeForecastDaily, type ForecastTypeCache } from './weather.js';
 
-export const VERSION = '0.1.2';
+export const VERSION = '0.1.3';
 
 /** How long resolved HA metadata (time zone, auto calendar list) is reused. */
 const TIME_ZONE_TTL_MS = 60 * 60_000;
@@ -213,11 +214,11 @@ export function createApp({ config, ha, startedAt = Date.now(), now = Date.now }
 
   app.get(
     '/api/calendar',
-    wrap(async (_req, res) => {
-      const start = new Date();
-      start.setHours(0, 0, 0, 0);
-      const end = new Date(start);
-      end.setDate(end.getDate() + d.calendarDays);
+    wrap(async (req, res) => {
+      // No params: today + calendarDays (Home card). ?start=&end=: that range (Calendar view).
+      const range = resolveCalendarRange(req.query as Record<string, unknown>, d.calendarDays, new Date(now()));
+      if (!range.ok) return res.status(400).json({ demo, error: range.error });
+      const { start, end } = range;
       const errors: string[] = [];
       const calendars = await currentCalendars();
       const results = await Promise.all(

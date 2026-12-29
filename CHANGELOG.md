@@ -3,6 +3,41 @@
 All notable changes to this project. The Home Assistant add-on changelog
 shown in the HA UI lives in [`ha-addon/CHANGELOG.md`](ha-addon/CHANGELOG.md).
 
+## 0.1.3
+
+- Calendar view reworked around a Skylight-style toolbar row: a **Week ▾**
+  view picker (Day / Week / Month), **Filter** (eye-slash icon, hidden-count
+  badge), then **< Today >** and the range label ("Dec 27 – Jan 2",
+  "Tuesday, Dec 29", "January 2027"). Timer and Add Event are intentionally
+  not included. Pill buttons, ≥ 48 px touch targets, no extra blur.
+- Filter popover holds the v0.1.2 calendar toggle chips and "Show all"; it
+  closes on an outside tap or Escape. The hidden set (`skylight.hiddenCalendars`)
+  is still shared with the Home calendar card. The Calendar view's top-right
+  legend is now a read-only color key.
+- Views: Week (Sunday-first, per-day weather), Day (weather panel, all-day
+  events, detailed time-ordered list with location and description, "now"
+  line), Month (4–6 week grid with dimmed adjacent-month days, compact
+  chips, "+N more", weather icon + high/low in the forecast range; tap a day
+  to open it). `<`/`>` step a day, week or month. Date math lives in
+  `apps/web/src/lib/calendarDates.ts` and is DST-safe.
+- BFF: `GET /api/calendar?start=&end=` fetches that range from HA
+  (validated, max 42 days, `400` otherwise); without params the old
+  today + `calendarDays` window is unchanged. Events now include
+  `description` (and blank `location`/`description` are `null`).
+- Frontend fetches only the range a view needs, caches it per range (last 8
+  ranges kept in `localStorage`) and refreshes every 5 minutes.
+  `useResource` now handles a changing path.
+- The chosen view is persisted (`skylight.calendarView`). New option
+  `calendar_idle_reset_minutes` (default 5, `0` disables; config.ts,
+  add-on options/schema, `config.example.yaml`, `GET /api/config` →
+  `calendarIdleResetMinutes`): after that long without input the calendar
+  returns to today, keeps the chosen view and closes popovers.
+- Demo mode: a recurring multi-week schedule (past and future) with busy
+  Saturdays, a 3-day all-day event, locations and descriptions.
+- Add-on image: `io.hass.version` comes from the `BUILD_VERSION` build arg
+  (passed by `addon-image.yml` from the resolved version; `dev` for local
+  builds) instead of a hardcoded `0.1.0`.
+
 ## 0.1.2
 
 - Calendar legends are now toggle chips (`aria-pressed`, ≥ 48 px touch

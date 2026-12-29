@@ -14,6 +14,9 @@ export type ViewId = (typeof VIEW_IDS)[number];
 /** Options of the `active_view` input_select helper, in order. */
 export const ACTIVE_VIEW_OPTIONS = ['Home', 'Calendar', 'Chores', 'Cameras', 'Controls'] as const;
 
+/** Default for `calendar_idle_reset_minutes`. */
+export const DEFAULT_CALENDAR_IDLE_RESET_MINUTES = 5;
+
 const ENTITY_RE = /^[a-z_]+\.[a-z0-9_]+$/;
 
 /** "" / null → undefined, trims strings. Add-on options send blanks for cleared fields. */
@@ -158,6 +161,14 @@ const rawSchema = z.object({
   ),
   /** Flat look-ahead window (the add-on options form). */
   calendarDays: z.number().int().min(1).max(31).optional(),
+  /**
+   * Calendar view: minutes without touch/pointer/key input before the shown
+   * date jumps back to today (the chosen Day/Week/Month view is kept). 0 = never.
+   */
+  calendar_idle_reset_minutes: z.preprocess(
+    (v) => (v === null || v === '' ? undefined : v),
+    z.number().int().min(0).max(1440).default(DEFAULT_CALENDAR_IDLE_RESET_MINUTES),
+  ),
   todos: list(todoItem),
   scenes: list(plainItem(['scene'])),
   helpers: helpersSchema,
@@ -227,6 +238,8 @@ export interface DashboardConfig {
   calendars_auto: boolean;
   calendars_exclude: string[];
   calendarDays: number;
+  /** Calendar view idle reset in minutes (0 = disabled). */
+  calendarIdleResetMinutes: number;
   todos: TodoEntity[];
   scenes: LabeledEntity[];
   helpers: HelpersConfig;
@@ -420,6 +433,7 @@ export function normalizeConfig(raw: unknown): DashboardConfig {
     calendars_auto: c.calendars_auto,
     calendars_exclude: [...new Set(c.calendars_exclude)],
     calendarDays: days,
+    calendarIdleResetMinutes: c.calendar_idle_reset_minutes,
     todos: (c.todos ?? []).map((t) => ({ ...withLabel(t), person: t.person ?? null })),
     scenes: merge(c.scenes, c.controls?.scenes),
     helpers,
@@ -445,6 +459,7 @@ export const DEMO_DASHBOARD_RAW = {
   defaultView: 'home',
   weather: { entity_id: 'weather.home_nws', forecast: 'twice_daily' },
   calendarDays: 7,
+  calendar_idle_reset_minutes: 5,
   // The demo "HA" also has calendar.school (auto-discovered) and
   // calendar.holidays (excluded below).
   calendars_auto: true,
@@ -684,6 +699,7 @@ export function publicConfig(rc: RuntimeConfig, calendars: CalendarEntity[] = rc
     calendars,
     calendarsAuto: d.calendars_auto,
     calendarDays: d.calendarDays,
+    calendarIdleResetMinutes: d.calendarIdleResetMinutes,
     todos: d.todos,
     scenes: d.scenes,
     helpers: d.helpers,
