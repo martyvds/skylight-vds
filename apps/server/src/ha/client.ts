@@ -5,6 +5,7 @@ import {
   type CameraSnapshot,
   type HaCalendarEvent,
   type HaClient,
+  type HaCoreConfig,
   type HaForecast,
   type HaState,
   type HaTodoItem,
@@ -21,26 +22,74 @@ interface Pending {
 const COMMAND_TIMEOUT_MS = 15_000;
 const REST_TIMEOUT_MS = 15_000;
 
+/** Reconnect backoff: ~1 s first retry, doubling, capped at 8 s, ±25% jitter. */
+export const BACKOFF_BASE_MS = 1000;
+export const BACKOFF_CAP_MS = 8000;
+/** A socket that hasn't authenticated by then is dropped and retried. */
+export const CONNECT_TIMEOUT_MS = 10_000;
+/** App-level `ping` interval; a missing `pong` within PONG_TIMEOUT_MS drops the socket. */
+export const PING_INTERVAL_MS = 30_000;
+export const PONG_TIMEOUT_MS = 10_000;
+
+/**
+ * Delay before reconnect attempt `attempt` (0-based): exponential from
+ * BACKOFF_BASE_MS with ±25% jitter, never above BACKOFF_CAP_MS.
+ */
+export function reconnectDelay(attempt: number, random: () => number = Math.random): number {
+  const exp = BACKOFF_BASE_MS * 2 ** Math.min(Math.max(0, attempt), 10);
+  const jittered = exp * (0.75 + 0.5 * random());
+  return Math.round(Math.min(BACKOFF_CAP_MS, Math.max(250, jittered)));
+}
+
+/** Minimal socket surface the client uses (lets tests inject a fake). */
+export interface HaSocket {
+  readyState: number;
+  send(data: string): void;
+  close(): void;
+  terminate(): void;
+  on(event: 'message', cb: (data: { toString(): string }) => void): unknown;
+  on(event: 'error', cb: (err: Error) => void): unknown;
+  on(event: 'close', cb: () => void): unknown;
+  on(event: 'open', cb: () => void): unknown;
+}
+
+export interface RealHaClientOptions {
+  /** Socket factory (tests). Defaults to `new WebSocket(url)`. */
+  createSocket?: (url: string) => HaSocket;
+  /** Jitter source (tests). */
+  random?: () => number;
+}
+
 /**
  * Home Assistant client: REST for simple reads, WebSocket for subscriptions,
  * todo lists and service calls with responses. Reconnects with backoff.
  */
 export class RealHaClient implements HaClient {
   readonly kind = 'ha' as const;
-  private ws: WebSocket | null = null;
+  private ws: HaSocket | null = null;
   private authed = false;
   private nextId = 1;
   private pending = new Map<number, Pending>();
   private listeners = new Set<StateChangeListener>();
   private readyWaiters: Array<() => void> = [];
-  private backoffMs = 1000;
+  private attempt = 0;
   private closed = false;
   private reconnectTimer: NodeJS.Timeout | null = null;
+  private connectTimer: NodeJS.Timeout | null = null;
+  private pingTimer: NodeJS.Timeout | null = null;
+  private pongTimer: NodeJS.Timeout | null = null;
+  private pingId: number | null = null;
+  private readonly createSocket: (url: string) => HaSocket;
+  private readonly random: () => number;
 
   constructor(
     private readonly conn: HaConnection,
     private readonly log: (msg: string) => void = (m) => console.log(m),
-  ) {}
+    opts: RealHaClientOptions = {},
+  ) {
+    this.createSocket = opts.createSocket ?? ((url) => new WebSocket(url) as unknown as HaSocket);
+    this.random = opts.random ?? Math.random;
+  }
 
   start(): void {
     this.connect();
@@ -88,6 +137,11 @@ export class RealHaClient implements HaClient {
       if (err instanceof HaError && err.status === 404) return null;
       throw err;
     }
+  }
+
+  async getCoreConfig(): Promise<HaCoreConfig> {
+    const cfg = (await (await this.rest('/config')).json()) as Record<string, unknown>;
+    return { time_zone: typeof cfg.time_zone === 'string' ? cfg.time_zone : undefined };
   }
 
   async getCalendarEvents(entityId: string, start: Date, end: Date): Promise<HaCalendarEvent[]> {
@@ -157,6 +211,7 @@ export class RealHaClient implements HaClient {
   async close(): Promise<void> {
     this.closed = true;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.clearSocketTimers();
     this.ws?.close();
     this.failPending(new HaError('HA client closed'));
   }
@@ -199,11 +254,53 @@ export class RealHaClient implements HaClient {
     }
   }
 
+  private clearSocketTimers() {
+    for (const t of [this.connectTimer, this.pingTimer, this.pongTimer]) if (t) clearTimeout(t);
+    this.connectTimer = this.pingTimer = this.pongTimer = null;
+    this.pingId = null;
+  }
+
+  /** Drop a socket that looks dead; its `close` handler schedules the reconnect. */
+  private drop(ws: HaSocket, why: string) {
+    if (this.ws !== ws) return;
+    this.log(`[ha] ${why}; dropping connection`);
+    try {
+      ws.terminate();
+    } catch {
+      /* ignore */
+    }
+  }
+
+  private schedulePing(ws: HaSocket) {
+    this.pingTimer = setTimeout(() => {
+      if (this.ws !== ws || !this.authed) return;
+      const id = this.nextId++;
+      this.pingId = id;
+      try {
+        ws.send(JSON.stringify({ id, type: 'ping' }));
+      } catch {
+        /* close handler takes over */
+      }
+      this.pongTimer = setTimeout(() => this.drop(ws, 'no pong from Home Assistant'), PONG_TIMEOUT_MS);
+    }, PING_INTERVAL_MS);
+  }
+
   private connect(): void {
     if (this.closed) return;
-    const ws = new WebSocket(this.conn.wsUrl);
+    this.reconnectTimer = null;
+    let ws: HaSocket;
+    try {
+      ws = this.createSocket(this.conn.wsUrl);
+    } catch (err) {
+      this.log(`[ha] websocket error: ${(err as Error).message}`);
+      this.scheduleReconnect();
+      return;
+    }
     this.ws = ws;
     this.authed = false;
+    this.clearSocketTimers();
+    // A connection that never authenticates (HA still starting, proxy hang) is retried.
+    this.connectTimer = setTimeout(() => this.drop(ws, 'connect/auth timed out'), CONNECT_TIMEOUT_MS);
 
     ws.on('message', (data) => {
       let msg: Record<string, any>;
@@ -218,10 +315,13 @@ export class RealHaClient implements HaClient {
           break;
         case 'auth_ok': {
           this.authed = true;
-          this.backoffMs = 1000;
+          this.attempt = 0;
+          if (this.connectTimer) clearTimeout(this.connectTimer);
+          this.connectTimer = null;
           this.log('[ha] connected');
           const subId = this.nextId++;
           ws.send(JSON.stringify({ id: subId, type: 'subscribe_events', event_type: 'state_changed' }));
+          this.schedulePing(ws);
           const waiters = this.readyWaiters;
           this.readyWaiters = [];
           waiters.forEach((w) => w());
@@ -231,6 +331,15 @@ export class RealHaClient implements HaClient {
           this.log('[ha] authentication failed (check token)');
           ws.close();
           break;
+        case 'pong': {
+          if (msg.id === this.pingId) {
+            if (this.pongTimer) clearTimeout(this.pongTimer);
+            this.pongTimer = null;
+            this.pingId = null;
+            this.schedulePing(ws);
+          }
+          break;
+        }
         case 'result': {
           const p = this.pending.get(msg.id);
           if (!p) break;
@@ -258,13 +367,19 @@ export class RealHaClient implements HaClient {
 
     ws.on('error', (err) => this.log(`[ha] websocket error: ${err.message}`));
     ws.on('close', () => {
+      if (this.ws !== ws) return; // a stale socket
       this.authed = false;
+      this.clearSocketTimers();
       this.failPending(new HaError('HA WebSocket closed', 503));
       if (this.closed) return;
-      const delay = this.backoffMs;
-      this.backoffMs = Math.min(this.backoffMs * 2, 30_000);
-      this.log(`[ha] disconnected; reconnecting in ${delay}ms`);
-      this.reconnectTimer = setTimeout(() => this.connect(), delay);
+      this.scheduleReconnect();
     });
+  }
+
+  private scheduleReconnect() {
+    if (this.closed || this.reconnectTimer) return;
+    const delay = reconnectDelay(this.attempt++, this.random);
+    this.log(`[ha] disconnected; reconnecting in ${delay}ms`);
+    this.reconnectTimer = setTimeout(() => this.connect(), delay);
   }
 }

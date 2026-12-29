@@ -22,7 +22,10 @@ export interface UiConfig {
     cameras: boolean;
   };
   weather: { entity_id: string; forecast: string } | null;
-  calendars: Array<LabeledEntity & { color: string }>;
+  /** Effective calendars (explicit + auto-discovered) at the time of the request. */
+  calendars: CalendarInfo[];
+  /** calendars_auto: the list may grow; prefer CalendarData.calendars when present. */
+  calendarsAuto: boolean;
   calendarDays: number;
   todos: Array<LabeledEntity & { person: string | null }>;
   scenes: LabeledEntity[];
@@ -44,6 +47,21 @@ export interface UiConfig {
   homeInfo: LabeledEntity[];
 }
 
+export type CalendarInfo = LabeledEntity & { color: string };
+
+export type ForecastType = 'daily' | 'hourly' | 'twice_daily';
+
+/** One merged forecast entry per local date (mergeForecastDaily in apps/server/src/weather.ts). */
+export interface DailyWeather {
+  /** YYYY-MM-DD in the HA time zone. */
+  date: string;
+  condition: string | null;
+  high: number | null;
+  low: number | null;
+  precipitation_probability: number | null;
+  source: ForecastType;
+}
+
 export type ViewId = 'home' | 'calendar' | 'chores' | 'cameras' | 'controls' | 'floorplan';
 
 export interface WeatherData {
@@ -63,6 +81,12 @@ export interface WeatherData {
     templow: number | null;
     precipitationProbability: number | null;
   }>;
+  /** Forecast type actually used after fallback (null = no forecast). Optional for older cached payloads. */
+  forecastType?: ForecastType | null;
+  /** HA time zone used for `daily` dates (null = server local time). */
+  timeZone?: string | null;
+  /** Per-date forecast. Optional for older cached payloads. */
+  daily?: DailyWeather[];
   updatedAt: string;
 }
 
@@ -84,6 +108,8 @@ export interface CalendarData {
   end: string;
   events: CalendarEvent[];
   errors: string[];
+  /** Calendars used for this response (legend). Optional for older cached payloads. */
+  calendars?: CalendarInfo[];
 }
 
 export type TodoStatus = 'needs_action' | 'completed';

@@ -13,10 +13,17 @@ defaultView: home        # home | calendar | chores | cameras | controls | floor
 # --- Weather: one weather.* entity ------------------------------------------
 weather:
   entity_id: weather.home_nws
-  forecast: daily        # daily | hourly | twice_daily
+  forecast: twice_daily  # twice_daily (default, NWS) | daily | hourly
+                         # unsupported types fall back automatically
 
 # --- Calendars: calendar.* with label + color ------------------------------
 calendarDays: 7          # look-ahead window
+# Auto-discovery: also show every other calendar.* entity in HA (label =
+# friendly name, color picked from a palette). New HA calendars appear on the
+# next calendar refresh, no restart needed. Explicit `calendars` entries below
+# override label/color and are always shown, even if listed in the excludes.
+calendars_auto: false
+calendars_exclude: []    # e.g. [calendar.holidays]
 calendars:
   - entity_id: calendar.family
     label: Family
