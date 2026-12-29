@@ -111,6 +111,13 @@ dropped and retried.
   refresh without a restart. If HA states can't be read, the last good list
   (or the explicit list) is used. `GET /api/calendar` also returns the
   `calendars` it used, and the legends read that instead of the boot-time config.
+- Legend chips toggle calendar visibility (frontend only). The hidden set is
+  device-local: a JSON array of entity ids in `localStorage`
+  (`skylight.hiddenCalendars`), shared by the Home card and the Calendar view
+  through `CalendarFilterProvider` (`apps/web/src/lib/calendarFilter.tsx`).
+  Events are filtered before grouping or limiting. Unknown ids are ignored but
+  kept, so new calendars default to visible. Syncing through an HA helper is
+  possible future work.
 - `widgets.calendar` is on when the explicit list is non-empty **or** auto is on.
 - `/ws` also forwards discovered (non-excluded) `calendar.*` entities in auto
   mode. Calendars are read-only: the service allowlist has no `calendar`

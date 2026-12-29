@@ -74,10 +74,10 @@ describe('ha-addon/config.yaml', () => {
     expect(addon.schema.calendars_exclude).toEqual(['str']);
   });
 
-  it('is version 0.1.1 with a matching changelog entry', () => {
-    expect(addon.version).toBe('0.1.1');
+  it('is version 0.1.2 with a matching changelog entry', () => {
+    expect(addon.version).toBe('0.1.2');
     const changelog = fs.readFileSync(path.join(ROOT, 'ha-addon/CHANGELOG.md'), 'utf8');
-    expect(changelog).toMatch(/^## 0\.1\.1/m);
+    expect(changelog).toMatch(/^## 0\.1\.2/m);
   });
 
   it('defaults the forecast to twice_daily and calendar auto-discovery off', () => {
