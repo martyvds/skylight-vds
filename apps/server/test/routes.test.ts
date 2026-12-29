@@ -105,6 +105,7 @@ function mockHa(): HaClient & { emit: StateChangeListener } {
     isConnected: () => true,
     getStates: vi.fn(async () => states),
     getState: vi.fn(async (id: string) => states.find((s) => s.entity_id === id) ?? null),
+    getCoreConfig: vi.fn(async () => ({ time_zone: 'America/Chicago' })),
     getForecast: vi.fn(async () => [{ datetime: '2025-01-02T12:00:00Z', condition: 'rainy', temperature: 60, templow: 50 }]),
     getCalendarEvents: vi.fn(async (id: string) =>
       id === 'calendar.family'
@@ -165,11 +166,54 @@ describe('BFF routes (mocked HA)', () => {
     expect(ha.getForecast).toHaveBeenCalledWith('weather.home', 'daily');
   });
 
+  it('GET /api/weather adds a per-date daily array in the HA time zone', async () => {
+    (ha.getForecast as ReturnType<typeof vi.fn>).mockResolvedValueOnce([
+      { datetime: '2025-01-03T00:30:00Z', is_daytime: false, temperature: 30, precipitation_probability: 10, condition: 'clear-night' },
+      { datetime: '2025-01-03T12:00:00Z', is_daytime: true, temperature: 45, precipitation_probability: 40, condition: 'rainy' },
+      { datetime: '2025-01-04T00:00:00Z', is_daytime: false, temperature: 33, precipitation_probability: 70, condition: 'rainy' },
+    ]);
+    const res = await request(app).get('/api/weather').expect(200);
+    expect(res.body.timeZone).toBe('America/Chicago');
+    expect(res.body.forecastType).toBe('daily');
+    expect(res.body.forecast).toHaveLength(3); // raw periods kept for compatibility
+    expect(res.body.daily).toEqual([
+      { date: '2025-01-02', condition: 'clear-night', high: null, low: 30, precipitation_probability: 10, source: 'twice_daily' },
+      { date: '2025-01-03', condition: 'rainy', high: 45, low: 33, precipitation_probability: 70, source: 'twice_daily' },
+    ]);
+  });
+
+  it('GET /api/weather falls back to another forecast type when the requested one fails', async () => {
+    (ha.getForecast as ReturnType<typeof vi.fn>).mockImplementation(async (_id: string, type: string) => {
+      if (type === 'daily') throw new HaError("Weather entity does not support 'daily' forecast");
+      return [{ datetime: '2025-01-02T12:00:00Z', is_daytime: true, temperature: 41, condition: 'sunny' }];
+    });
+    const res = await request(app).get('/api/weather').expect(200);
+    expect(res.body.forecastType).toBe('twice_daily');
+    expect(res.body.daily[0]).toMatchObject({ date: '2025-01-02', high: 41 });
+    expect((ha.getForecast as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[1])).toEqual(['daily', 'twice_daily']);
+    // the working type is cached
+    await request(app).get('/api/weather').expect(200);
+    expect((ha.getForecast as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[1])).toEqual(['daily', 'twice_daily', 'twice_daily']);
+  });
+
+  it('GET /api/weather still answers when the time zone lookup fails', async () => {
+    (ha.getCoreConfig as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new HaError('down'));
+    const res = await request(app).get('/api/weather').expect(200);
+    expect(res.body.timeZone).toBeNull();
+    expect(res.body.daily).toHaveLength(1);
+  });
+
   it('GET /api/calendar merges, colors and sorts events', async () => {
     const res = await request(app).get('/api/calendar').expect(200);
     expect(res.body.events.map((e: { summary: string }) => e.summary)).toEqual(['School trip', 'Dinner']);
     expect(res.body.events[0]).toMatchObject({ allDay: true, color: '#7cffb2', label: 'Kid 1' });
     expect(res.body.errors).toEqual([]);
+  });
+
+  it('GET /api/calendar returns the calendar list it used', async () => {
+    const res = await request(app).get('/api/calendar').expect(200);
+    expect(res.body.calendars.map((c: { entity_id: string }) => c.entity_id)).toEqual(['calendar.family', 'calendar.kid_1']);
+    expect(ha.getStates).not.toHaveBeenCalled(); // auto off: no discovery
   });
 
   it('GET /api/calendar reports partial failures', async () => {
@@ -407,6 +451,65 @@ describe('BFF routes (mocked HA)', () => {
   });
 });
 
+describe('calendars_auto', () => {
+  const autoDash = normalizeConfig({
+    calendars: [{ entity_id: 'calendar.family', label: 'Family', color: '#7c9cff' }],
+    calendars_auto: true,
+    calendars_exclude: ['calendar.holidays'],
+  });
+  const rc = (): RuntimeConfig => ({ ...runtime(false), dashboard: autoDash });
+
+  function haWith(states: HaState[]) {
+    const ha = mockHa();
+    (ha.getStates as ReturnType<typeof vi.fn>).mockImplementation(async () => states);
+    (ha.getCalendarEvents as ReturnType<typeof vi.fn>).mockImplementation(async (id: string) => [
+      { summary: `Event ${id}`, start: { dateTime: '2030-01-02T18:00:00Z' }, end: { dateTime: '2030-01-02T19:00:00Z' }, uid: id },
+    ]);
+    return ha;
+  }
+
+  it('discovers calendars per request, so new HA calendars appear without a restart', async () => {
+    const states = [
+      st('calendar.family', 'off', { friendly_name: 'Family' }),
+      st('calendar.school', 'off', { friendly_name: 'School' }),
+      st('calendar.holidays', 'off', { friendly_name: 'Holidays' }),
+    ];
+    let t = 1_000_000;
+    const ha = haWith(states);
+    const app = createApp({ config: rc(), ha, now: () => t });
+
+    const first = await request(app).get('/api/calendar').expect(200);
+    expect(first.body.calendars.map((c: { label: string }) => c.label)).toEqual(['Family', 'School']);
+    expect(new Set(first.body.events.map((e: { calendar: string }) => e.calendar))).toEqual(new Set(['calendar.family', 'calendar.school']));
+    expect(first.body.events.find((e: { calendar: string }) => e.calendar === 'calendar.school').color).toMatch(/^#/);
+
+    states.push(st('calendar.sports', 'off', { friendly_name: 'Sports' }));
+    t += 60_000; // past the short discovery cache
+    const second = await request(app).get('/api/calendar').expect(200);
+    expect(second.body.calendars.map((c: { label: string }) => c.label)).toEqual(['Family', 'School', 'Sports']);
+    expect(ha.getCalendarEvents).toHaveBeenCalledWith('calendar.sports', expect.any(Date), expect.any(Date));
+
+    const cfg = await request(app).get('/api/config').expect(200);
+    expect(cfg.body.calendars.map((c: { entity_id: string }) => c.entity_id)).toEqual(['calendar.family', 'calendar.school', 'calendar.sports']);
+    expect(cfg.body.widgets.calendar).toBe(true);
+    expect(cfg.body.calendarsAuto).toBe(true);
+  });
+
+  it('falls back to the explicit list when HA states fail', async () => {
+    const ha = haWith([]);
+    (ha.getStates as ReturnType<typeof vi.fn>).mockRejectedValue(new HaError('down'));
+    const app = createApp({ config: rc(), ha });
+    const res = await request(app).get('/api/calendar').expect(200);
+    expect(res.body.calendars.map((c: { entity_id: string }) => c.entity_id)).toEqual(['calendar.family']);
+  });
+
+  it('does not make discovered calendars controllable', async () => {
+    const ha = haWith([st('calendar.school', 'off')]);
+    const app = createApp({ config: rc(), ha });
+    await request(app).post('/api/ha/service').send({ domain: 'calendar', service: 'create_event', entityId: 'calendar.school' }).expect(403);
+  });
+});
+
 describe('demo mode', () => {
   const app = createApp({ config: runtime(true), ha: new DemoHaClient(dashboard) });
 
@@ -461,6 +564,25 @@ describe('demo mode', () => {
     expect(h.body.helpers).toMatchObject({ night_dim: true, active_view: 'Cameras' });
     const home = await request(app).get('/api/home-info').expect(200);
     expect(home.body.garage.covers[0].display).toBe('Open');
+  });
+
+  it('serves a twice_daily demo forecast (via fallback) merged into daily entries with gaps at the end of the week', async () => {
+    const res = await request(app).get('/api/weather').expect(200);
+    // test dashboard requests daily; the demo NWS-like entity only supports hourly + twice_daily
+    expect(res.body.forecastType).toBe('twice_daily');
+    expect(res.body.daily.length).toBeGreaterThanOrEqual(5);
+    expect(res.body.daily.length).toBeLessThanOrEqual(6);
+    for (const e of res.body.daily.slice(1)) {
+      expect(e.high).not.toBeNull();
+      expect(e.low).not.toBeNull();
+    }
+  });
+
+  it('demo calendars_auto discovers the extra demo calendars', async () => {
+    const d = normalizeConfig({ calendars: ['calendar.family'], calendars_auto: true, calendars_exclude: ['calendar.holidays'] });
+    const demoApp = createApp({ config: { ...runtime(true), dashboard: d }, ha: new DemoHaClient(d) });
+    const res = await request(demoApp).get('/api/calendar').expect(200);
+    expect(res.body.calendars.map((c: { entity_id: string }) => c.entity_id)).toEqual(['calendar.family', 'calendar.school']);
   });
 
   it('serves an SVG camera placeholder', async () => {

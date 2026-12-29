@@ -53,15 +53,68 @@ generic demo layout. Env overrides: `PERF_MODE`, `DASHBOARD_TITLE`, `PORT`,
 | Purpose | API |
 |---|---|
 | States | REST `GET /api/states`, `GET /api/states/:id` |
+| Time zone | REST `GET /api/config` (`time_zone`, cached 1 h) |
 | Calendar events | REST `GET /api/calendars/:entity?start=&end=` |
 | Camera snapshot | REST `GET /api/camera_proxy/:entity` |
-| Weather forecast | WS `call_service weather.get_forecasts` with `return_response` |
+| Weather forecast | WS `call_service weather.get_forecasts` with `return_response` (type fallback, see below) |
 | To-do items | WS `todo/item/list` |
 | To-do toggle | WS `call_service todo.update_item` (`item`, `status`) |
 | Controls | WS `call_service` |
 | Live updates | WS `subscribe_events` → `state_changed` |
 
-The HA WebSocket client reconnects with exponential backoff (1 s → 30 s).
+The HA WebSocket client reconnects with exponential backoff: ~1 s, doubling,
+±25% jitter, capped at 8 s. The backoff resets after every successful
+`auth_ok`, so after an HA Core restart the dashboard is back within about a
+second of HA accepting connections. A socket that hasn't authenticated within
+10 s, or doesn't answer an app-level `ping` within 10 s (sent every 30 s), is
+dropped and retried.
+
+### Weather
+
+- `weather.forecast` defaults to `twice_daily` (what the NWS integration
+  provides). Types are tried in order: the configured one, then the rest of
+  `twice_daily → daily → hourly`. Types the entity doesn't advertise in
+  `supported_features` (daily = 1, hourly = 2, twice_daily = 4) are skipped,
+  and a type whose service call fails or returns nothing falls through to
+  the next. The type that worked is cached per entity.
+- `GET /api/weather` keeps `forecast` (raw periods, first 7) and adds
+  `forecastType`, `timeZone` and `daily`: one entry per local date
+  (`{ date: "YYYY-MM-DD", condition, high, low, precipitation_probability, source }`),
+  built by the pure `mergeForecastDaily` in `apps/server/src/weather.ts`.
+- Dates use the HA time zone (`GET /api/config`), else the server's local time.
+- **twice_daily rule:** every period belongs to the local date it *starts* on.
+  A night period starting on the evening of D is "D night" (NWS "Tonight"),
+  so D's high comes from its daytime period and D's low from that night.
+  If the forecast starts in the evening, the first period is a night and
+  that date has only a low (`high: null`). With no night period the low
+  falls back to the day's `templow`. If a date has both an early-morning
+  "Overnight" and an evening night period, the evening one is used.
+  Precipitation is the max of both periods; the condition is the day's,
+  falling back to the night's. Without `is_daytime`, periods starting
+  06:00–17:59 local count as day.
+- daily: one entry per date. Entries stamped exactly at UTC midnight keep
+  their UTC date, so they don't slip to the previous evening in negative-offset
+  zones. hourly: per-date max/min, max precipitation, most common daytime condition.
+- The Calendar tab shows `daily` in each day column header. Days beyond the
+  forecast keep the same header height with a faint placeholder.
+
+### Calendars
+
+- `calendars` is the explicit list. With `calendars_auto: true` every other
+  `calendar.*` entity in HA states is added (label = `friendly_name`, color =
+  FNV-1a hash of the entity id into a 10-color palette, sorted by label),
+  minus `calendars_exclude`. Explicit entries come first, override
+  label/color, and **win over `calendars_exclude`**, because listing one is
+  an explicit include.
+- The list is resolved per request (15 s cache) for `GET /api/calendar` and
+  `GET /api/config`, so a new HA calendar shows up on the next calendar
+  refresh without a restart. If HA states can't be read, the last good list
+  (or the explicit list) is used. `GET /api/calendar` also returns the
+  `calendars` it used, and the legends read that instead of the boot-time config.
+- `widgets.calendar` is on when the explicit list is non-empty **or** auto is on.
+- `/ws` also forwards discovered (non-excluded) `calendar.*` entities in auto
+  mode. Calendars are read-only: the service allowlist has no `calendar`
+  domain, and event reads are REST.
 
 ### BFF routes
 
@@ -69,8 +122,8 @@ The HA WebSocket client reconnects with exponential backoff (1 s → 30 s).
 |---|---|
 | `GET /api/health` | `{ ok, demo, mode, haConnected, version, uptimeSeconds }` |
 | `GET /api/config` | UI-safe config only (no URLs, no tokens) |
-| `GET /api/weather` | current + forecast |
-| `GET /api/calendar` | merged, color-coded, sorted events for `calendarDays`; partial failures in `errors` |
+| `GET /api/weather` | current + raw `forecast` + per-date `daily`, `forecastType`, `timeZone` |
+| `GET /api/calendar` | merged, color-coded, sorted events for `calendarDays`; partial failures in `errors`; `calendars` used |
 | `GET /api/todos` | lists per configured `todo.*` entity |
 | `POST /api/todos/:entityId/toggle` | body `{ uid, completed }` or `{ uid, status }` |
 | `GET /api/cameras/:id` | configured camera `id`, else full entity id, else entity object id; configured cameras only |
@@ -89,7 +142,7 @@ The HA WebSocket client reconnects with exponential backoff (1 s → 30 s).
   | Tab | View | Helper option |
   |---|---|---|
   | Home | `DashboardView` (v1 cards) | `Home` |
-  | Calendar | `CalendarView` (7-day week grid + weather) | `Calendar` |
+  | Calendar | `CalendarView` (full-width 7-day week grid, per-day weather in the headers) | `Calendar` |
   | Chores | `ChoresView` (all to-do lists side by side) | `Chores` |
   | Cameras | `CamerasView` (snapshot grid, tap to enlarge) | `Cameras` |
   | Controls | `ControlsView` (scenes, climate, lights, fans, garage, locks, media) | `Controls` |
@@ -171,9 +224,11 @@ defaultView: home                  # home | calendar | chores | cameras | contro
 
 weather:                           # exactly one weather.* entity (optional)
   entity_id: weather.home_nws
-  forecast: daily                  # daily | hourly | twice_daily
+  forecast: twice_daily            # twice_daily (default) | daily | hourly; falls back automatically
 
 calendarDays: 7                    # look-ahead window
+calendars_auto: false              # true: also show every other calendar.* in HA
+calendars_exclude: []              # calendar.* ids hidden in auto mode (explicit entries still show)
 calendars:                         # [{ entity_id: calendar.*, label, color }]
   - { entity_id: calendar.family,   label: Family,   color: "#7c9cff" }
   - { entity_id: calendar.parent_1, label: Parent 1, color: "#ff9f7c" }
@@ -265,7 +320,8 @@ Notes:
 - **To-do toggles** only work on configured `todo.*` lists. **Camera
   snapshots** only work for configured cameras.
 - **`/ws`** forwards only configured entities' `state_changed` events: every
-  category above plus the helper entities.
+  category above plus the helper entities (and, with `calendars_auto`, the
+  discovered non-excluded `calendar.*` entities, which are read-only).
 - **Direct port 8099** has no authentication by design, because the kiosk can't
   log in to HA. Keep it on a trusted LAN, or disable it and use ingress.
 - Public repo hygiene: no tokens, private IPs, MAC addresses or personal

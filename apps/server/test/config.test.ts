@@ -1,11 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
+  AUTO_CALENDAR_COLORS,
+  calendarColor,
   ConfigError,
   configuredEntities,
+  liveEntityFilter,
   loadConfig,
   normalizeConfig,
   publicConfig,
+  resolveCalendars,
   resolveHaConnection,
+  type RuntimeConfig,
 } from '../src/config.js';
 
 const YAML = `
@@ -405,5 +410,119 @@ describe('entity categories (new shape)', () => {
       expect(l.length).toBeGreaterThan(0);
     }
     expect(Object.values(d.helpers).every((v) => v !== null)).toBe(true);
+  });
+});
+
+describe('weather forecast type', () => {
+  it('defaults to twice_daily', () => {
+    expect(normalizeConfig({ weather: { entity_id: 'weather.home_nws' } }).weather).toEqual({
+      entity_id: 'weather.home_nws',
+      forecast: 'twice_daily',
+    });
+    expect(normalizeConfig({ weather: { entity_id: 'weather.home_nws', forecast: '' } }).weather!.forecast).toBe('twice_daily');
+    expect(normalizeConfig({ weather: 'weather.home_nws' }).weather!.forecast).toBe('twice_daily');
+  });
+});
+
+describe('calendars_auto / calendars_exclude', () => {
+  const states = [
+    { entity_id: 'calendar.family', attributes: { friendly_name: 'Family (HA)' } },
+    { entity_id: 'calendar.school', attributes: { friendly_name: 'School' } },
+    { entity_id: 'calendar.holidays', attributes: { friendly_name: 'Holidays' } },
+    { entity_id: 'calendar.birthdays', attributes: {} },
+    { entity_id: 'calendar.kid_1', attributes: { friendly_name: 'Kid 1' } },
+    { entity_id: 'light.living_room', attributes: { friendly_name: 'Living Room' } },
+  ];
+
+  it('defaults to off with no excludes', () => {
+    const c = normalizeConfig({});
+    expect(c.calendars_auto).toBe(false);
+    expect(c.calendars_exclude).toEqual([]);
+  });
+
+  it('parses YAML and add-on options shapes (bare ids, objects, blanks)', () => {
+    const c = normalizeConfig({
+      calendars_auto: true,
+      calendars_exclude: ['calendar.holidays', '', { entity_id: 'calendar.birthdays' }, null, 'calendar.holidays'],
+    });
+    expect(c.calendars_auto).toBe(true);
+    expect(c.calendars_exclude).toEqual(['calendar.holidays', 'calendar.birthdays']);
+    expect(normalizeConfig({ calendars_auto: null, calendars_exclude: null }).calendars_exclude).toEqual([]);
+  });
+
+  it('rejects non-calendar excludes', () => {
+    expect(() => normalizeConfig({ calendars_exclude: ['light.kitchen'] })).toThrow(/calendars_exclude/);
+  });
+
+  it('auto off: only the explicit list', () => {
+    const c = normalizeConfig({ calendars: [{ entity_id: 'calendar.family' }] });
+    expect(resolveCalendars(c, states).map((x) => x.entity_id)).toEqual(['calendar.family']);
+  });
+
+  it('auto on: explicit first (overriding label/color), then discovered calendars minus excludes, by label', () => {
+    const c = normalizeConfig({
+      calendars: [{ entity_id: 'calendar.family', label: 'Family', color: '#123456' }],
+      calendars_auto: true,
+      calendars_exclude: ['calendar.holidays'],
+    });
+    const out = resolveCalendars(c, states);
+    expect(out).toEqual([
+      { entity_id: 'calendar.family', label: 'Family', color: '#123456' },
+      { entity_id: 'calendar.birthdays', label: 'Birthdays', color: calendarColor('calendar.birthdays') },
+      { entity_id: 'calendar.kid_1', label: 'Kid 1', color: calendarColor('calendar.kid_1') },
+      { entity_id: 'calendar.school', label: 'School', color: calendarColor('calendar.school') },
+    ]);
+  });
+
+  it('an explicit entry wins over calendars_exclude', () => {
+    const c = normalizeConfig({
+      calendars: [{ entity_id: 'calendar.holidays', label: 'Days off' }],
+      calendars_auto: true,
+      calendars_exclude: ['calendar.holidays', 'calendar.school'],
+    });
+    const ids = resolveCalendars(c, states).map((x) => x.entity_id);
+    expect(ids).toContain('calendar.holidays');
+    expect(ids).not.toContain('calendar.school');
+  });
+
+  it('returns the explicit list when HA states are unavailable', () => {
+    const c = normalizeConfig({ calendars: [{ entity_id: 'calendar.family' }], calendars_auto: true });
+    expect(resolveCalendars(c, null)).toHaveLength(1);
+  });
+
+  it('colors are deterministic and from the palette', () => {
+    expect(calendarColor('calendar.school')).toBe(calendarColor('calendar.school'));
+    for (const id of ['calendar.a', 'calendar.b', 'calendar.family', 'calendar.kid_2']) {
+      expect(AUTO_CALENDAR_COLORS).toContain(calendarColor(id));
+    }
+  });
+
+  it('publicConfig: the calendar widget is on with auto even if the explicit list is empty', () => {
+    const d = normalizeConfig({ calendars_auto: true });
+    const rc = { dashboard: d, demo: false } as unknown as RuntimeConfig;
+    expect(publicConfig(rc).widgets.calendar).toBe(true);
+    expect(publicConfig(rc).calendarsAuto).toBe(true);
+    const found = resolveCalendars(d, states);
+    expect(publicConfig(rc, found).calendars).toEqual(found);
+    const off = { dashboard: normalizeConfig({}), demo: false } as unknown as RuntimeConfig;
+    expect(publicConfig(off).widgets.calendar).toBe(false);
+  });
+
+  it('liveEntityFilter allows discovered calendars only in auto mode', () => {
+    const on = liveEntityFilter(normalizeConfig({ calendars_auto: true, calendars_exclude: ['calendar.holidays'], lights: ['light.kitchen'] }));
+    expect(on('calendar.school')).toBe(true);
+    expect(on('calendar.holidays')).toBe(false);
+    expect(on('light.kitchen')).toBe(true);
+    expect(on('light.other')).toBe(false);
+    const off = liveEntityFilter(normalizeConfig({ calendars: ['calendar.family'] }));
+    expect(off('calendar.family')).toBe(true);
+    expect(off('calendar.school')).toBe(false);
+  });
+
+  it('the built-in demo layout enables auto discovery with an exclude', () => {
+    const d = loadConfig({ env: {}, cwd: '/empty', ...fakeFs({}) }).dashboard;
+    expect(d.calendars_auto).toBe(true);
+    expect(d.calendars_exclude).toEqual(['calendar.holidays']);
+    expect(d.weather!.forecast).toBe('twice_daily');
   });
 });

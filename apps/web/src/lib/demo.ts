@@ -4,6 +4,7 @@
  * empty. Normal demo mode is served by the BFF itself ("demo": true).
  * Generic names only.
  */
+import { localDayKey } from './format';
 import type {
   CalendarData,
   ControlsData,
@@ -41,8 +42,9 @@ export function demoConfig(): UiConfig {
     defaultView: 'home',
     demo: true,
     widgets: { weather: true, calendar: true, todos: true, controls: true, homeInfo: true, cameras: true },
-    weather: { entity_id: 'weather.home_nws', forecast: 'daily' },
+    weather: { entity_id: 'weather.home_nws', forecast: 'twice_daily' },
     calendars: CALS,
+    calendarsAuto: false,
     calendarDays: 7,
     todos: [
       { ...e('todo.kid_1_daily', 'Kid 1'), person: 'Kid 1' },
@@ -121,6 +123,17 @@ export function demoWeather(): WeatherData {
       templow: 52 + i,
       precipitationProbability: [5, 10, 30, 80, 20][i]!,
     })),
+    forecastType: 'daily',
+    timeZone: null,
+    // 5 days, so the last columns of a 7-day week show the placeholder.
+    daily: conds.map((condition, i) => ({
+      date: localDayKey(dayAt(i, 12)),
+      condition,
+      high: 70 + i,
+      low: 52 + i,
+      precipitation_probability: [5, 10, 30, 80, 20][i]!,
+      source: 'daily' as const,
+    })),
     updatedAt: new Date().toISOString(),
   };
 }
@@ -150,6 +163,7 @@ export function demoCalendar(): CalendarData {
       ev(0, 5, 10, 'Weekend outing'),
     ],
     errors: [],
+    calendars: CALS,
   };
 }
 

@@ -1,6 +1,6 @@
 import type { Server } from 'node:http';
 import { WebSocketServer, WebSocket } from 'ws';
-import { configuredEntities, type RuntimeConfig } from './config.js';
+import { liveEntityFilter, type RuntimeConfig } from './config.js';
 import type { HaClient, HaState } from './ha/types.js';
 
 export interface LiveMessageSnapshot {
@@ -17,11 +17,12 @@ export interface LiveMessageState {
 
 /**
  * /ws live proxy: sends an initial snapshot of configured entities, then
- * forwards state_changed events for configured entities only.
+ * forwards state_changed events for configured entities only (plus
+ * auto-discovered calendars when calendars_auto is on).
  */
 export function attachLiveSocket(server: Server, config: RuntimeConfig, ha: HaClient) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 4096 });
-  const allowed = configuredEntities(config.dashboard);
+  const isAllowed = liveEntityFilter(config.dashboard);
 
   server.on('upgrade', (req, socket, head) => {
     const url = new URL(req.url ?? '/', 'http://localhost');
@@ -42,7 +43,7 @@ export function attachLiveSocket(server: Server, config: RuntimeConfig, ha: HaCl
     try {
       const all = await ha.getStates();
       const states: Record<string, HaState> = {};
-      for (const s of all) if (allowed.has(s.entity_id)) states[s.entity_id] = s;
+      for (const s of all) if (isAllowed(s.entity_id)) states[s.entity_id] = s;
       const msg: LiveMessageSnapshot = { type: 'snapshot', demo: config.demo, haConnected: ha.isConnected(), states };
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
     } catch {
@@ -53,7 +54,7 @@ export function attachLiveSocket(server: Server, config: RuntimeConfig, ha: HaCl
   });
 
   const unsubscribe = ha.onStateChange((entityId, state) => {
-    if (!allowed.has(entityId)) return;
+    if (!isAllowed(entityId)) return;
     const payload = JSON.stringify({ type: 'state', entityId, state } satisfies LiveMessageState);
     for (const client of wss.clients) {
       if (client.readyState === WebSocket.OPEN) client.send(payload);

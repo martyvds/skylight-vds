@@ -1,7 +1,8 @@
 import { Card, Empty, Skeleton } from '../components/Card';
-import { demoCalendar } from '../lib/demo';
-import { dayHeading, formatTime, localDayKey, parseEventDate } from '../lib/format';
-import type { CalendarData, CalendarEvent, UiConfig } from '../lib/types';
+import { DropIcon, WeatherIcon } from '../components/Icons';
+import { demoCalendar, demoWeather } from '../lib/demo';
+import { conditionLabel, dayHeading, formatTime, localDayKey, parseEventDate, round } from '../lib/format';
+import type { CalendarData, CalendarEvent, CalendarInfo, DailyWeather, UiConfig, WeatherData } from '../lib/types';
 import { useResource } from '../lib/useResource';
 
 interface DayGroup {
@@ -45,7 +46,7 @@ export function CalendarWidget({ config, className }: { config: UiConfig; classN
       className={className}
       status={r.status}
       updatedAt={r.updatedAt}
-      action={<Legend config={config} />}
+      action={<Legend calendars={r.data?.calendars ?? config.calendars} />}
     >
       {!r.data ? (
         <Skeleton lines={5} />
@@ -95,11 +96,12 @@ function EventRow({ ev }: { ev: CalendarEvent }) {
   );
 }
 
-function Legend({ config }: { config: UiConfig }) {
+/** Calendar legend. Uses the list from the latest /api/calendar response, so auto-discovered calendars show up without a reload. */
+function Legend({ calendars }: { calendars: CalendarInfo[] }) {
   return (
-    <div className="flex items-center gap-2.5">
-      {config.calendars.map((c) => (
-        <span key={c.entity_id} className="flex items-center gap-1 text-[11px] text-white/60">
+    <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-2.5 gap-y-0.5">
+      {calendars.map((c) => (
+        <span key={c.entity_id} className="flex items-center gap-1 whitespace-nowrap text-[11px] text-white/60">
           <span className="h-2 w-2 rounded-full" style={{ backgroundColor: c.color }} />
           {c.label}
         </span>
@@ -123,13 +125,60 @@ function eventsOnDay(events: CalendarEvent[], dayStart: Date): CalendarEvent[] {
   });
 }
 
-/** One column per day (up to 7), all-day events pinned on top. */
+/**
+ * Weather line of a day column header. Always the same height so columns
+ * with and without a forecast (days beyond the forecast range) line up.
+ */
+function DayWeather({ w }: { w: DailyWeather | undefined }) {
+  if (!w) {
+    return (
+      <div className="mt-1 flex h-7 items-center text-xs text-white/20" aria-hidden="true">
+        —
+      </div>
+    );
+  }
+  const label = conditionLabel(w.condition ?? 'unknown');
+  const pop = w.precipitation_probability;
+  return (
+    <div className="mt-1 flex h-7 items-center gap-1 overflow-hidden whitespace-nowrap" title={label}>
+      <span className="shrink-0">
+        <WeatherIcon condition={w.condition ?? 'unknown'} size={24} />
+      </span>
+      {w.high !== null ? (
+        <span className="text-[15px] font-semibold tabular-nums text-white">{round(w.high)}°</span>
+      ) : null}
+      {w.low !== null ? (
+        <span className="text-[13px] tabular-nums text-white/55">
+          {w.high === null ? 'Lo ' : ''}
+          {round(w.low)}°
+        </span>
+      ) : null}
+      {pop !== null ? (
+        <span className="ml-auto flex min-w-0 shrink items-center gap-0.5 text-[12px] tabular-nums text-sky-200/80">
+          <DropIcon size={12} />
+          {round(pop)}%
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+/** One column per day (up to 7), all-day events pinned on top, that day's weather in the header. */
 export function CalendarWeekWidget({ config, className }: { config: UiConfig; className?: string }) {
   const r = useResource<CalendarData>('api/calendar', {
     intervalMs: 5 * 60_000,
     entities: config.calendars.map((c) => c.entity_id),
     fallback: demoCalendar,
   });
+  const showWeather = config.widgets.weather;
+  const weather = useResource<WeatherData>('api/weather', {
+    intervalMs: 10 * 60_000,
+    entities: config.weather ? [config.weather.entity_id] : [],
+    fallback: demoWeather,
+    enabled: showWeather,
+  });
+  const byDate = new Map<string, DailyWeather>();
+  for (const w of weather.data?.daily ?? []) byDate.set(w.date, w);
   const now = new Date();
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const days = Array.from({ length: Math.min(7, Math.max(1, config.calendarDays)) }, (_, i) => {
@@ -144,7 +193,7 @@ export function CalendarWeekWidget({ config, className }: { config: UiConfig; cl
       className={className}
       status={r.status}
       updatedAt={r.updatedAt}
-      action={<Legend config={config} />}
+      action={<Legend calendars={r.data?.calendars ?? config.calendars} />}
     >
       {!r.data ? (
         <Skeleton lines={5} />
@@ -161,6 +210,7 @@ export function CalendarWeekWidget({ config, className }: { config: UiConfig; cl
                     {i === 0 ? 'Today' : day.toLocaleDateString(undefined, { weekday: 'short' })}
                   </div>
                   <div className="text-xs text-white/45">{day.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</div>
+                  {showWeather && <DayWeather w={byDate.get(localDayKey(day))} />}
                 </div>
                 <div className="scroll-y flex min-h-0 flex-1 flex-col gap-1.5">
                   {allDay.map((ev) => (

@@ -116,7 +116,7 @@ const weatherSchema = z.preprocess(
   z
     .object({
       entity_id: entityIdOf(['weather']),
-      forecast: z.preprocess(blank, z.enum(['daily', 'hourly', 'twice_daily']).default('daily')),
+      forecast: z.preprocess(blank, z.enum(['daily', 'hourly', 'twice_daily']).default('twice_daily')),
     })
     .nullable(),
 );
@@ -140,6 +140,22 @@ const rawSchema = z.object({
   ),
   weather: weatherSchema.optional(),
   calendars: calendarsSchema.nullish(),
+  /** Include every calendar.* entity from HA (minus calendars_exclude). */
+  calendars_auto: z.preprocess((v) => (v === null || v === undefined || v === '' ? undefined : v), z.boolean().default(false)),
+  /** calendar.* ids to hide in auto mode. Bare ids or `{ entity_id }`; blanks are ignored. */
+  calendars_exclude: z.preprocess(
+    (v) => {
+      if (v === null || v === undefined) return [];
+      const arr = Array.isArray(v) ? v : [v];
+      return arr
+        .map((x) => {
+          const o = aliasEntity(x);
+          return o && typeof o === 'object' ? blank((o as Record<string, unknown>).entity_id) : blank(o);
+        })
+        .filter((x) => x !== undefined);
+    },
+    z.array(entityIdOf(['calendar'])),
+  ),
   /** Flat look-ahead window (the add-on options form). */
   calendarDays: z.number().int().min(1).max(31).optional(),
   todos: list(todoItem),
@@ -206,7 +222,10 @@ export interface DashboardConfig {
   perfMode: boolean;
   defaultView: ViewId;
   weather: { entity_id: string; forecast: 'daily' | 'hourly' | 'twice_daily' } | null;
+  /** Explicitly configured calendars (see `resolveCalendars` for the effective list). */
   calendars: CalendarEntity[];
+  calendars_auto: boolean;
+  calendars_exclude: string[];
   calendarDays: number;
   todos: TodoEntity[];
   scenes: LabeledEntity[];
@@ -284,6 +303,72 @@ function asList<T>(v: T | T[] | null | undefined): T[] {
   return Array.isArray(v) ? v : [v];
 }
 
+/** Palette for auto-discovered calendars (picked by a hash of the entity id). */
+export const AUTO_CALENDAR_COLORS = [
+  '#7c9cff',
+  '#ff9f7c',
+  '#7cffb2',
+  '#f7d774',
+  '#d69cff',
+  '#7ce8ff',
+  '#ff7cae',
+  '#b8e986',
+  '#ffb86b',
+  '#9ea7ff',
+];
+
+/** Deterministic palette color for an entity id (FNV-1a hash). */
+export function calendarColor(entityId: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < entityId.length; i++) {
+    h ^= entityId.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return AUTO_CALENDAR_COLORS[h % AUTO_CALENDAR_COLORS.length]!;
+}
+
+/**
+ * Effective calendar list. Explicit `calendars` always come first, in config
+ * order, and win over `calendars_exclude` (an explicit entry is an explicit
+ * include). With `calendars_auto`, every other `calendar.*` entity in
+ * `states` is appended unless excluded, labeled by `friendly_name` and
+ * colored by `calendarColor`, sorted by label. With no states (HA
+ * unreachable) only the explicit list is returned.
+ */
+export function resolveCalendars(
+  d: Pick<DashboardConfig, 'calendars' | 'calendars_auto' | 'calendars_exclude'>,
+  states: ReadonlyArray<{ entity_id: string; attributes?: Record<string, unknown> }> | null | undefined,
+): CalendarEntity[] {
+  const out: CalendarEntity[] = d.calendars.map((c) => ({ ...c }));
+  if (!d.calendars_auto || !states) return out;
+  const seen = new Set(out.map((c) => c.entity_id));
+  const excluded = new Set(d.calendars_exclude);
+  const auto: CalendarEntity[] = [];
+  for (const s of states) {
+    const id = s.entity_id;
+    if (!id.startsWith('calendar.') || !ENTITY_RE.test(id) || seen.has(id) || excluded.has(id)) continue;
+    seen.add(id);
+    const name = s.attributes?.friendly_name;
+    const label = typeof name === 'string' && name.trim() !== '' ? name.trim() : objectIdLabel(id);
+    auto.push({ entity_id: id, label, color: calendarColor(id) });
+  }
+  auto.sort((a, b) => a.label.localeCompare(b.label) || (a.entity_id < b.entity_id ? -1 : 1));
+  return [...out, ...auto];
+}
+
+/**
+ * Should `entityId` be streamed over /ws? Configured entities, plus (in
+ * calendars_auto mode) any non-excluded calendar.* entity so the calendar
+ * views refetch when one changes. Calendars are read-only: the service
+ * allowlist has no calendar domain.
+ */
+export function liveEntityFilter(d: DashboardConfig): (entityId: string) => boolean {
+  const allowed = configuredEntities(d);
+  const excluded = new Set(d.calendars_exclude);
+  return (id) =>
+    allowed.has(id) || (d.calendars_auto && id.startsWith('calendar.') && !excluded.has(id));
+}
+
 export class ConfigError extends Error {}
 
 /** Validate + normalize a raw config object (from YAML or options.json). */
@@ -332,6 +417,8 @@ export function normalizeConfig(raw: unknown): DashboardConfig {
       ...withLabel(cal),
       color: cal.color ?? DEFAULT_COLORS[i % DEFAULT_COLORS.length]!,
     })),
+    calendars_auto: c.calendars_auto,
+    calendars_exclude: [...new Set(c.calendars_exclude)],
     calendarDays: days,
     todos: (c.todos ?? []).map((t) => ({ ...withLabel(t), person: t.person ?? null })),
     scenes: merge(c.scenes, c.controls?.scenes),
@@ -356,8 +443,12 @@ export const DEMO_DASHBOARD_RAW = {
   title: 'Family Dashboard',
   perfMode: false,
   defaultView: 'home',
-  weather: { entity_id: 'weather.home_nws', forecast: 'daily' },
+  weather: { entity_id: 'weather.home_nws', forecast: 'twice_daily' },
   calendarDays: 7,
+  // The demo "HA" also has calendar.school (auto-discovered) and
+  // calendar.holidays (excluded below).
+  calendars_auto: true,
+  calendars_exclude: ['calendar.holidays'],
   calendars: [
     { entity_id: 'calendar.family', label: 'Family', color: '#7c9cff' },
     { entity_id: 'calendar.parent_1', label: 'Parent 1', color: '#ff9f7c' },
@@ -569,7 +660,7 @@ export function configuredEntities(d: DashboardConfig): Set<string> {
 }
 
 /** UI-safe projection of the config. Never includes HA URL or tokens. */
-export function publicConfig(rc: RuntimeConfig) {
+export function publicConfig(rc: RuntimeConfig, calendars: CalendarEntity[] = rc.dashboard.calendars) {
   const d = rc.dashboard;
   const n = (...ls: unknown[][]) => ls.reduce((a, l) => a + l.length, 0);
   return {
@@ -579,7 +670,7 @@ export function publicConfig(rc: RuntimeConfig) {
     demo: rc.demo,
     widgets: {
       weather: d.weather !== null,
-      calendar: d.calendars.length > 0,
+      calendar: calendars.length > 0 || d.calendars_auto,
       todos: d.todos.length > 0,
       controls: n(d.scenes, d.lights, d.fans, d.media_players, d.climate, d.covers, d.locks) > 0,
       homeInfo:
@@ -589,7 +680,9 @@ export function publicConfig(rc: RuntimeConfig) {
       cameras: d.cameras.length > 0,
     },
     weather: d.weather,
-    calendars: d.calendars,
+    /** Effective list (explicit + auto-discovered) for the legend. */
+    calendars,
+    calendarsAuto: d.calendars_auto,
     calendarDays: d.calendarDays,
     todos: d.todos,
     scenes: d.scenes,

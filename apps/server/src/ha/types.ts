@@ -13,6 +13,13 @@ export interface HaForecast {
   templow?: number;
   precipitation_probability?: number;
   precipitation?: number;
+  /** twice_daily only: true for the daytime period, false for the night period. */
+  is_daytime?: boolean;
+}
+
+/** Subset of HA `GET /api/config` the BFF uses. */
+export interface HaCoreConfig {
+  time_zone?: string;
 }
 
 export interface HaCalendarEvent {
@@ -51,6 +58,8 @@ export interface HaClient {
   isConnected(): boolean;
   getStates(): Promise<HaState[]>;
   getState(entityId: string): Promise<HaState | null>;
+  /** HA core config (time zone). */
+  getCoreConfig(): Promise<HaCoreConfig>;
   getForecast(entityId: string, type: 'daily' | 'hourly' | 'twice_daily'): Promise<HaForecast[]>;
   getCalendarEvents(entityId: string, start: Date, end: Date): Promise<HaCalendarEvent[]>;
   getTodoItems(entityId: string): Promise<HaTodoItem[]>;

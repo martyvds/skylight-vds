@@ -68,7 +68,22 @@ describe('ha-addon/config.yaml', () => {
 
   it('declares entity_id in every list item schema', () => {
     for (const [k, v] of Object.entries(addon.schema)) {
+      if (k === 'calendars_exclude') continue; // a plain list of entity ids
       if (Array.isArray(v)) expect((v[0] as Record<string, string>).entity_id, k).toBe('str');
     }
+    expect(addon.schema.calendars_exclude).toEqual(['str']);
+  });
+
+  it('is version 0.1.1 with a matching changelog entry', () => {
+    expect(addon.version).toBe('0.1.1');
+    const changelog = fs.readFileSync(path.join(ROOT, 'ha-addon/CHANGELOG.md'), 'utf8');
+    expect(changelog).toMatch(/^## 0\.1\.1/m);
+  });
+
+  it('defaults the forecast to twice_daily and calendar auto-discovery off', () => {
+    expect(addon.options.weather.forecast).toBe('twice_daily');
+    expect(addon.schema.calendars_auto).toBe('bool');
+    expect(normalizeConfig(addon.options).calendars_auto).toBe(false);
+    expect(normalizeConfig(example).weather!.forecast).toBe('twice_daily');
   });
 });

@@ -4,6 +4,7 @@ import {
   type CameraSnapshot,
   type HaCalendarEvent,
   type HaClient,
+  type HaCoreConfig,
   type HaForecast,
   type HaState,
   type HaTodoItem,
@@ -47,7 +48,15 @@ export class DemoHaClient implements HaClient {
         humidity: 52,
         wind_speed: 7,
         wind_speed_unit: 'mph',
+        // Like the NWS integration: hourly (2) + twice_daily (4), no daily.
+        supported_features: 6,
       });
+    }
+    // Calendar entities: the configured ones plus extras that only show up
+    // with calendars_auto (calendar.holidays is a good calendars_exclude demo).
+    for (const c of d.calendars) this.set(c.entity_id, 'off', { friendly_name: c.label });
+    for (const [id, name] of DEMO_EXTRA_CALENDARS) {
+      if (!this.states.has(id)) this.set(id, 'off', { friendly_name: name });
     }
     for (const s of d.scenes) this.set(s.entity_id, 'unknown', { friendly_name: s.label });
     d.lights.forEach((l, i) =>
@@ -144,29 +153,79 @@ export class DemoHaClient implements HaClient {
     return this.states.get(entityId) ?? null;
   }
 
-  async getForecast(_entityId: string, type: 'daily' | 'hourly' | 'twice_daily'): Promise<HaForecast[]> {
+  async getCoreConfig(): Promise<HaCoreConfig> {
+    return { time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone };
+  }
+
+  /**
+   * Demo forecasts cover 5 local days, so a 7-day week grid shows the
+   * "beyond forecast" placeholder for the last two columns. `daily` is
+   * rejected like on an NWS entity, which exercises the type fallback.
+   */
+  async getForecast(entityId: string, type: 'daily' | 'hourly' | 'twice_daily'): Promise<HaForecast[]> {
+    const supported = this.states.get(entityId)?.attributes.supported_features;
+    const bit = { daily: 1, hourly: 2, twice_daily: 4 }[type];
+    if (typeof supported === 'number' && (supported & bit) === 0) {
+      throw new HaError(`Weather entity does not support '${type}' forecast`, 400);
+    }
     const conditions = ['sunny', 'partlycloudy', 'cloudy', 'rainy', 'partlycloudy', 'sunny', 'snowy'];
+    const nightConditions = ['clear-night', 'partlycloudy', 'cloudy', 'rainy', 'clear-night', 'cloudy', 'snowy'];
     const now = new Date();
     if (type === 'hourly') {
-      return Array.from({ length: 12 }, (_, i) => ({
+      return Array.from({ length: 48 }, (_, i) => ({
         datetime: new Date(now.getTime() + (i + 1) * 3600_000).toISOString(),
-        condition: conditions[i % conditions.length],
-        temperature: 66 + Math.round(4 * Math.sin(i / 3)),
+        condition: conditions[Math.floor(i / 6) % conditions.length],
+        temperature: 62 + Math.round(8 * Math.sin(i / 4)),
         precipitation_probability: (i * 7) % 60,
       }));
     }
-    return Array.from({ length: 7 }, (_, i) => {
-      const day = new Date(now);
-      day.setHours(12, 0, 0, 0);
-      day.setDate(day.getDate() + i);
-      return {
-        datetime: day.toISOString(),
-        condition: conditions[i % conditions.length],
-        temperature: 70 + ((i * 3) % 8) - 3,
-        templow: 52 + ((i * 5) % 6),
-        precipitation_probability: [5, 10, 30, 80, 20, 0, 40][i],
-      };
-    });
+    const DAYS = 5;
+    const highs = [72, 69, 64, 58, 66, 71, 60];
+    const lows = [54, 52, 49, 45, 50, 55, 44];
+    const dayPop = [5, 10, 30, 80, 20, 0, 40];
+    const nightPop = [0, 20, 60, 40, 10, 10, 70];
+    if (type === 'daily') {
+      return Array.from({ length: DAYS }, (_, i) => {
+        const day = new Date(now);
+        day.setHours(12, 0, 0, 0);
+        day.setDate(day.getDate() + i);
+        return {
+          datetime: day.toISOString(),
+          condition: conditions[i],
+          temperature: highs[i],
+          templow: lows[i],
+          precipitation_probability: Math.max(dayPop[i]!, nightPop[i]!),
+        };
+      });
+    }
+    // twice_daily, NWS-style: 06:00 day + 18:00 night periods. In the
+    // evening the first period is tonight (no daytime high for today).
+    const periods: HaForecast[] = [];
+    for (let i = 0; i < DAYS; i++) {
+      const dayStart = new Date(now);
+      dayStart.setHours(6, 0, 0, 0);
+      dayStart.setDate(dayStart.getDate() + i);
+      const nightStart = new Date(dayStart);
+      nightStart.setHours(18, 0, 0, 0);
+      const dayEnd = nightStart;
+      if (dayEnd > now) {
+        periods.push({
+          datetime: (i === 0 && dayStart < now ? now : dayStart).toISOString(),
+          is_daytime: true,
+          condition: conditions[i],
+          temperature: highs[i],
+          precipitation_probability: dayPop[i],
+        });
+      }
+      periods.push({
+        datetime: (i === 0 && nightStart < now ? now : nightStart).toISOString(),
+        is_daytime: false,
+        condition: nightConditions[i],
+        temperature: lows[i],
+        precipitation_probability: nightPop[i],
+      });
+    }
+    return periods;
   }
 
   async getCalendarEvents(entityId: string, start: Date, end: Date): Promise<HaCalendarEvent[]> {
@@ -191,6 +250,11 @@ export class DemoHaClient implements HaClient {
         [3, 15, 1.5, 'Art club'],
         [6, 11, 2, 'Birthday party'],
       ],
+      school: [
+        [1, -1, 0, 'Picture day'],
+        [4, 18, 1, 'Parent-teacher night'],
+      ],
+      holidays: [[5, -1, 0, 'Public holiday']],
     };
     const objectId = entityId.split('.')[1] ?? '';
     const key = Object.keys(templates).find((k) => objectId.includes(k)) ?? 'family';
@@ -302,6 +366,12 @@ export class DemoHaClient implements HaClient {
     this.listeners.clear();
   }
 }
+
+/** Calendar entities the demo "HA" has beyond the configured ones. */
+export const DEMO_EXTRA_CALENDARS: ReadonlyArray<[string, string]> = [
+  ['calendar.school', 'School'],
+  ['calendar.holidays', 'Holidays'],
+];
 
 function ymd(d: Date): string {
   const p = (n: number) => String(n).padStart(2, '0');

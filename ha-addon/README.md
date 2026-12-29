@@ -35,8 +35,10 @@ perfMode: false          # true disables backdrop blur (slow GPUs)
 defaultView: home        # home | calendar | chores | cameras | controls | floorplan
 weather:
   entity_id: weather.home_nws
-  forecast: daily        # daily | hourly | twice_daily
+  forecast: twice_daily  # twice_daily (default) | daily | hourly
 calendarDays: 7
+calendars_auto: false    # true: show every calendar.* entity in HA
+calendars_exclude: []    # calendar.* ids to hide in auto mode
 calendars:
   - entity_id: calendar.family
     label: Family
@@ -70,6 +72,19 @@ persons: [{ entity_id: person.parent_1 }]
 homeInfo: []
 ```
 
+**Weather.** NWS weather entities only provide `twice_daily` (day + night)
+and `hourly` forecasts, which is why `twice_daily` is the default. If the
+entity doesn't support the configured type, the add-on tries the others
+(twice_daily → daily → hourly) automatically. The Calendar tab merges
+day/night periods into one high/low per date in your HA time zone.
+
+**Calendars.** With `calendars_auto: true` every `calendar.*` entity is
+shown, labeled by its friendly name and colored from a fixed palette.
+Calendars you add to HA later appear on the next calendar refresh, no
+add-on restart needed. Use `calendars_exclude` to hide some. Anything listed
+under `calendars` is always shown, even if it's also excluded, and its
+`label`/`color` take precedence.
+
 The `active_view` input_select should have exactly the options `Home`,
 `Calendar`, `Chores`, `Cameras`, `Controls`.
 
@@ -93,3 +108,28 @@ controllable through the dashboard (see [Security](../docs/architecture.md#secur
   Make sure `homeassistant_api: true` is in place (it is by default) and restart.
 - Calendar or to-do cards show **Offline**: check the add-on log. A
   misspelled entity id makes HA return 404 for that entity.
+- After an HA Core restart the dashboard reconnects on its own, retrying every
+  1–8 s. The log shows `[ha] disconnected; reconnecting in …ms` followed by
+  `[ha] connected`.
+
+### Reading the add-on log
+
+The add-on log is **plain text**, not JSON. That's why requesting it through
+the HA WebSocket API (a `supervisor/api` message for `/addons/<slug>/logs`)
+fails: that path expects a JSON response from the Supervisor. Use one of these:
+
+- **UI:** Settings → Add-ons → Skylight Dashboard → **Log** tab.
+- **SSH / Terminal add-on:** `ha addons logs <slug>`. The slug is shown in the
+  add-on's URL and info panel; for a repository add-on it is prefixed with a
+  short repository hash, like `<hash>_skylight_dashboard`.
+- **From inside an add-on container** (Supervisor REST API, plain-text
+  response):
+
+  ```sh
+  curl -sSL -H "Authorization: Bearer ${SUPERVISOR_TOKEN}" \
+    http://supervisor/addons/self/logs
+  ```
+
+  Read the body as text (for example `await res.text()`, not `res.json()`).
+  Use `addons/<slug>/logs` to read another add-on's log; that needs the
+  add-on to have Supervisor API access (`hassio_api`) with a sufficient role.

@@ -1,5 +1,5 @@
 name: Skylight Dashboard
-version: "0.1.0"
+version: "0.1.1"
 slug: skylight_dashboard
 description: Dark glassmorphism family dashboard (calendar, to-dos, weather, controls) for wall tablets, powered by Home Assistant.
 url: https://github.com/<owner>/<repo>
@@ -29,8 +29,10 @@ options:
   defaultView: home
   weather:
     entity_id: weather.home_nws
-    forecast: daily
+    forecast: twice_daily
   calendarDays: 7
+  calendars_auto: false
+  calendars_exclude: []
   calendars:
     - entity_id: calendar.family
       label: Family
@@ -115,6 +117,9 @@ schema:
     entity_id: str?
     forecast: list(daily|hourly|twice_daily)
   calendarDays: int(1,31)
+  calendars_auto: bool
+  calendars_exclude:
+    - str
   calendars:
     - entity_id: str
       label: str?

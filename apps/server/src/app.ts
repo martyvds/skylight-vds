@@ -7,6 +7,8 @@ import {
   helperEntities,
   objectId,
   publicConfig,
+  resolveCalendars,
+  type CalendarEntity,
   type DashboardConfig,
   type RuntimeConfig,
 } from './config.js';
@@ -22,8 +24,13 @@ import {
   type CalendarEventOut,
 } from './format.js';
 import { HaError, type HaClient, type HaState, type TodoStatus } from './ha/types.js';
+import { fetchForecastWithFallback, mergeForecastDaily, type ForecastTypeCache } from './weather.js';
 
-export const VERSION = '0.1.0';
+export const VERSION = '0.1.1';
+
+/** How long resolved HA metadata (time zone, auto calendar list) is reused. */
+const TIME_ZONE_TTL_MS = 60 * 60_000;
+const CALENDAR_LIST_TTL_MS = 15_000;
 
 /**
  * Service allowlist: `domain → service → allowed data keys`. The browser may
@@ -97,6 +104,8 @@ export interface AppDeps {
   config: RuntimeConfig;
   ha: HaClient;
   startedAt?: number;
+  /** Clock (tests). */
+  now?: () => number;
 }
 
 type Handler = (req: Request, res: Response) => Promise<unknown>;
@@ -106,7 +115,7 @@ const wrap =
     fn(req, res).catch(next);
   };
 
-export function createApp({ config, ha, startedAt = Date.now() }: AppDeps) {
+export function createApp({ config, ha, startedAt = Date.now(), now = Date.now }: AppDeps) {
   const app = express();
   const d = config.dashboard;
   const demo = config.demo;
@@ -127,6 +136,39 @@ export function createApp({ config, ha, startedAt = Date.now() }: AppDeps) {
     return m;
   }
 
+  /** HA time zone (GET /api/config), cached; undefined = server local time. */
+  let tz: { value: string | undefined; at: number } | null = null;
+  async function haTimeZone(): Promise<string | undefined> {
+    if (tz && now() - tz.at < TIME_ZONE_TTL_MS) return tz.value;
+    try {
+      const cfg = await ha.getCoreConfig();
+      tz = { value: cfg.time_zone || undefined, at: now() };
+      return tz.value;
+    } catch {
+      return tz?.value; // retry next request; keep any previous value
+    }
+  }
+
+  /**
+   * Effective calendar list, resolved per request (short cache) so calendars
+   * added in HA show up without restarting. Falls back to the last good list
+   * (or the explicit one) when HA states can't be read.
+   */
+  let calCache: { list: CalendarEntity[]; at: number } | null = null;
+  async function currentCalendars(): Promise<CalendarEntity[]> {
+    if (!d.calendars_auto) return d.calendars;
+    if (calCache && now() - calCache.at < CALENDAR_LIST_TTL_MS) return calCache.list;
+    try {
+      const list = resolveCalendars(d, await ha.getStates());
+      calCache = { list, at: now() };
+      return list;
+    } catch {
+      return calCache?.list ?? d.calendars;
+    }
+  }
+
+  const forecastTypes: ForecastTypeCache = new Map();
+
   /* ----------------------------- health / config ----------------------------- */
 
   app.get('/api/health', (_req, res) => {
@@ -140,9 +182,12 @@ export function createApp({ config, ha, startedAt = Date.now() }: AppDeps) {
     });
   });
 
-  app.get('/api/config', (_req, res) => {
-    res.json(publicConfig(config));
-  });
+  app.get(
+    '/api/config',
+    wrap(async (_req, res) => {
+      res.json(publicConfig(config, await currentCalendars()));
+    }),
+  );
 
   /* --------------------------------- weather --------------------------------- */
 
@@ -150,12 +195,17 @@ export function createApp({ config, ha, startedAt = Date.now() }: AppDeps) {
     '/api/weather',
     wrap(async (_req, res) => {
       if (!d.weather) return res.status(404).json({ demo, error: 'weather not configured' });
-      const { entity_id: entity, forecast: type } = d.weather;
-      const [state, forecast] = await Promise.all([
-        ha.getState(entity),
-        ha.getForecast(entity, type).catch(() => []),
-      ]);
-      res.json({ demo, updatedAt: new Date().toISOString(), ...formatWeather(entity, state, forecast) });
+      const { entity_id: entity, forecast: requested } = d.weather;
+      const [state, timeZone] = await Promise.all([ha.getState(entity), haTimeZone()]);
+      const { type, forecast } = await fetchForecastWithFallback(ha, entity, requested, state, forecastTypes);
+      res.json({
+        demo,
+        updatedAt: new Date().toISOString(),
+        ...formatWeather(entity, state, forecast),
+        forecastType: type,
+        timeZone: timeZone ?? null,
+        daily: mergeForecastDaily(forecast, { type: type ?? requested, timeZone }),
+      });
     }),
   );
 
@@ -169,8 +219,9 @@ export function createApp({ config, ha, startedAt = Date.now() }: AppDeps) {
       const end = new Date(start);
       end.setDate(end.getDate() + d.calendarDays);
       const errors: string[] = [];
+      const calendars = await currentCalendars();
       const results = await Promise.all(
-        d.calendars.map(async (cal) => {
+        calendars.map(async (cal) => {
           try {
             const evs = await ha.getCalendarEvents(cal.entity_id, start, end);
             return evs.map((ev, i) => formatCalendarEvent(cal, ev, i));
@@ -180,7 +231,7 @@ export function createApp({ config, ha, startedAt = Date.now() }: AppDeps) {
           }
         }),
       );
-      if (d.calendars.length > 0 && errors.length === d.calendars.length) {
+      if (calendars.length > 0 && errors.length === calendars.length) {
         throw new HaError('All calendars failed to load', 502);
       }
       res.json({
@@ -189,6 +240,7 @@ export function createApp({ config, ha, startedAt = Date.now() }: AppDeps) {
         end: end.toISOString(),
         events: sortEvents(results.flat()),
         errors,
+        calendars,
       });
     }),
   );
