@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.8
+
+### Fixed
+
+- Photos tab thumbnails no longer depend on a JavaScript visibility observer,
+  so they still appear on tablets where that observer reports nothing. A
+  thumbnail that fails to load retries once.
+
 ## 0.1.7
 
 ### Added

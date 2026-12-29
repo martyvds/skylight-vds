@@ -1,6 +1,6 @@
 /**
  * Photos tab logic without React: viewer navigation, swipe detection and the
- * lazy thumbnail loader. See views/PhotosView.tsx and components/PhotoViewer.tsx.
+ * thumbnail loader. See views/PhotosView.tsx and components/PhotoViewer.tsx.
  */
 
 /* ------------------------------ viewer navigation ------------------------------ */
@@ -50,75 +50,60 @@ export function swipeAction(dx: number, dy: number): 'next' | 'prev' | null {
   return dx < 0 ? 'next' : 'prev';
 }
 
-/* ------------------------------ lazy loading ------------------------------ */
+/* ------------------------------ thumbnails ------------------------------ */
 
-export interface ObserverLike {
-  observe(el: Element): void;
-  unobserve(el: Element): void;
-  disconnect(): void;
+/** Albums this small load every thumbnail immediately, with no lazy-loading gate. */
+export const EAGER_THUMB_COUNT = 24;
+export const THUMB_FALLBACK_MS = 1500;
+export const THUMB_RETRY_MS = 800;
+const THUMB_MARGIN = 480;
+
+export function thumbnailLoading(index: number, count: number): 'eager' | 'lazy' {
+  return count <= EAGER_THUMB_COUNT || index < EAGER_THUMB_COUNT ? 'eager' : 'lazy';
 }
 
-export type ObserverFactory = (
-  cb: (entries: Array<{ target: Element; isIntersecting: boolean }>) => void,
-) => ObserverLike;
+/** One retry, with a distinct URL so a failed cached response is not reused. */
+export function thumbnailRetryUrl(url: string, alreadyRetried: boolean): string | null {
+  if (alreadyRetried) return null;
+  return url + (url.includes('?') ? '&' : '?') + 'retry=1';
+}
+
+/** Promote nearby lazy images to eager using plain layout measurements. */
+export function loadNearbyThumbnails(container: HTMLElement): void {
+  const box = container.getBoundingClientRect();
+  const images = Array.from(container.querySelectorAll('img'));
+  images.forEach((img, i) => {
+    if (img.getAttribute('loading') !== 'lazy') return;
+    const r = img.getBoundingClientRect();
+    const unmeasured = box.height <= 0 || box.width <= 0 || r.width <= 0 || r.height <= 0;
+    const nearby = unmeasured
+      ? i < EAGER_THUMB_COUNT
+      : r.bottom >= box.top - THUMB_MARGIN && r.top <= box.bottom + THUMB_MARGIN;
+    if (nearby) img.setAttribute('loading', 'eager');
+  });
+}
 
 /**
- * Tracks which thumbnails are near the viewport through one shared
- * IntersectionObserver (with a generous rootMargin). A tile only has an
- * <img src> while it is near the viewport; scrolled far away it drops it
- * again, so a 500+ photo album keeps only a screenful or two of decoded
- * thumbnails in memory.
+ * Independent fallback for native lazy loading: after a short delay, and on
+ * every scroll of the actual grid container, promote nearby images to eager.
+ * Does not use IntersectionObserver.
  */
-export class LazyLoader {
-  private readonly observer: ObserverLike;
-  private readonly ids = new Map<Element, string>();
-  private readonly els = new Map<string, Element>();
-  private readonly near = new Set<string>();
-
-  constructor(
-    factory: ObserverFactory,
-    private readonly onChange: (near: ReadonlySet<string>) => void,
-  ) {
-    this.observer = factory((entries) => {
-      let changed = false;
-      for (const e of entries) {
-        const id = this.ids.get(e.target);
-        if (id === undefined) continue;
-        if (e.isIntersecting && !this.near.has(id)) {
-          this.near.add(id);
-          changed = true;
-        } else if (!e.isIntersecting && this.near.delete(id)) {
-          changed = true;
-        }
-      }
-      if (changed) this.onChange(new Set(this.near));
-    });
-  }
-
-  /** Start (el) or stop (null) watching the tile for `id`. */
-  track(id: string, el: Element | null): void {
-    const prev = this.els.get(id);
-    if (prev && prev !== el) {
-      this.observer.unobserve(prev);
-      this.ids.delete(prev);
-      this.els.delete(id);
-      if (this.near.delete(id)) this.onChange(new Set(this.near));
-    }
-    if (el && prev !== el) {
-      this.ids.set(el, id);
-      this.els.set(id, el);
-      this.observer.observe(el);
-    }
-  }
-
-  isNear(id: string): boolean {
-    return this.near.has(id);
-  }
-
-  dispose(): void {
-    this.observer.disconnect();
-    this.ids.clear();
-    this.els.clear();
-    this.near.clear();
-  }
+export function startThumbnailFallback(container: HTMLElement): () => void {
+  let pending: ReturnType<typeof setTimeout> | null = null;
+  const check = () => {
+    pending = null;
+    loadNearbyThumbnails(container);
+  };
+  const initial = setTimeout(check, THUMB_FALLBACK_MS);
+  const schedule = () => {
+    if (pending === null) pending = setTimeout(check, 100);
+  };
+  container.addEventListener('scroll', schedule, { passive: true });
+  window.addEventListener('resize', schedule);
+  return () => {
+    clearTimeout(initial);
+    if (pending !== null) clearTimeout(pending);
+    container.removeEventListener('scroll', schedule);
+    window.removeEventListener('resize', schedule);
+  };
 }
