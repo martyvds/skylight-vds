@@ -1,3 +1,4 @@
+import { deflateSync } from 'node:zlib';
 import { ACTIVE_VIEW_OPTIONS, type DashboardConfig, type LabeledEntity } from '../config.js';
 import {
   HaError,
@@ -90,11 +91,20 @@ export class DemoHaClient implements HaClient {
     }
     for (const cam of d.cameras) this.set(cam.entity_id, 'idle', { friendly_name: cam.label });
     for (const c of d.covers) this.set(c.entity_id, 'closed', { friendly_name: c.label, device_class: 'garage' });
-    d.locks.forEach((l, i) => this.set(l.entity_id, i === 1 ? 'unlocked' : 'locked', { friendly_name: l.label }));
+    // Locked, unlocked, then one that is offline (real locks drop out for a while).
+    d.locks.forEach((l, i) =>
+      this.set(l.entity_id, ['locked', 'unlocked', 'unavailable'][i % 3]!, { friendly_name: l.label }),
+    );
     for (const o of d.obstruction_sensors) this.set(o.entity_id, 'off', { friendly_name: o.label, device_class: 'problem' });
     for (const s of d.safety_sensors) this.set(s.entity_id, 'off', { friendly_name: s.label, device_class: 'safety' });
     for (const t of d.telemetry_sensors) this.seedSensor(t);
-    d.persons.forEach((p, i) => this.set(p.entity_id, ['home', 'not_home', 'home', 'School'][i % 4]!, { friendly_name: p.label }));
+    // Home, in a zone (with a picture), home, away.
+    d.persons.forEach((p, i) =>
+      this.set(p.entity_id, ['home', 'Work', 'home', 'not_home', 'School'][i % 5]!, {
+        friendly_name: p.label,
+        ...(i === 1 ? { entity_picture: DEMO_AVATAR_PATH } : {}),
+      }),
+    );
     for (const h of d.homeInfo) {
       const domain = h.entity_id.split('.')[0];
       if (domain === 'lock') this.set(h.entity_id, 'locked', { friendly_name: h.label });
@@ -287,8 +297,15 @@ export class DemoHaClient implements HaClient {
       if (service === 'turn_on') next = 'on';
       else if (service === 'turn_off') next = 'off';
       else if (service === 'toggle') next = cur.state === 'on' ? 'off' : 'on';
-      else if (service === 'lock') next = 'locked';
-      else if (service === 'unlock') next = 'unlocked';
+      else if (domain === 'lock' && (service === 'lock' || service === 'unlock')) {
+        // Like a real lock: a short transitional state, then the final one.
+        if (cur.state === 'unavailable' || cur.state === 'unknown' || cur.state === 'jammed') continue;
+        const final = service === 'lock' ? 'locked' : 'unlocked';
+        this.emit(this.set(id, service === 'lock' ? 'locking' : 'unlocking', attrs));
+        const t = setTimeout(() => this.emit(this.set(id, final, attrs)), DEMO_LOCK_DELAY_MS);
+        t.unref?.();
+        continue;
+      }
       else if (service === 'open_cover') next = 'open';
       else if (service === 'close_cover') next = 'closed';
       else if (service === 'stop_cover') next = cur.state === 'opening' || cur.state === 'closing' ? 'open' : cur.state;
@@ -332,6 +349,11 @@ export class DemoHaClient implements HaClient {
     return { contentType: 'image/svg+xml', body: Buffer.from(svg) };
   }
 
+  async getEntityPicture(picture: string): Promise<CameraSnapshot> {
+    if (picture !== DEMO_AVATAR_PATH) throw new HaError('picture not found', 404);
+    return { contentType: 'image/png', body: demoAvatarPng() };
+  }
+
   onStateChange(listener: StateChangeListener): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
@@ -340,6 +362,67 @@ export class DemoHaClient implements HaClient {
   async close(): Promise<void> {
     this.listeners.clear();
   }
+}
+
+/** Demo locks report the final state after this long (shows the pending UI). */
+export const DEMO_LOCK_DELAY_MS = 1200;
+
+/** entity_picture of the second demo person (served by getEntityPicture). */
+export const DEMO_AVATAR_PATH = '/api/image/serve/demo_avatar/512x512';
+
+let avatarCache: Buffer | null = null;
+
+/** A generic 96x96 PNG silhouette, generated in memory (no binary assets in the repo). */
+export function demoAvatarPng(): Buffer {
+  if (avatarCache) return avatarCache;
+  const N = 96;
+  const raw = Buffer.alloc((N * 3 + 1) * N);
+  for (let y = 0; y < N; y++) {
+    raw[y * (N * 3 + 1)] = 0; // filter: none
+    for (let x = 0; x < N; x++) {
+      const t = (x + y) / (2 * N);
+      let r = Math.round(70 + 60 * t);
+      let g = Math.round(110 + 40 * t);
+      let b = Math.round(190 - 30 * t);
+      const head = (x - 48) ** 2 + (y - 38) ** 2 < 17 ** 2;
+      const body = (x - 48) ** 2 / 34 ** 2 + (y - 98) ** 2 / 36 ** 2 < 1;
+      if (head || body) [r, g, b] = [226, 232, 255];
+      const o = y * (N * 3 + 1) + 1 + x * 3;
+      raw[o] = r;
+      raw[o + 1] = g;
+      raw[o + 2] = b;
+    }
+  }
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(N, 0);
+  ihdr.writeUInt32BE(N, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 2; // RGB
+  avatarCache = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    pngChunk('IHDR', ihdr),
+    pngChunk('IDAT', deflateSync(raw)),
+    pngChunk('IEND', Buffer.alloc(0)),
+  ]);
+  return avatarCache;
+}
+
+function pngChunk(type: string, data: Buffer): Buffer {
+  const len = Buffer.alloc(4);
+  len.writeUInt32BE(data.length, 0);
+  const td = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(td), 0);
+  return Buffer.concat([len, td, crc]);
+}
+
+function crc32(buf: Buffer): number {
+  let c = 0xffffffff;
+  for (const byte of buf) {
+    c ^= byte;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  }
+  return (c ^ 0xffffffff) >>> 0;
 }
 
 interface DemoRule {

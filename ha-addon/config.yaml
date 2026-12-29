@@ -1,5 +1,5 @@
 name: Skylight Dashboard
-version: "0.1.4"
+version: "0.1.5"
 slug: skylight_dashboard
 description: Dark glassmorphism family dashboard (calendar, to-dos, weather, controls) for wall tablets, powered by Home Assistant.
 url: https://github.com/<owner>/<repo>
@@ -79,6 +79,7 @@ options:
   locks:
     - entity_id: lock.front_door
       label: Front Door
+  locks_controls: true
   obstruction_sensors:
     - entity_id: binary_sensor.garage_door_obstruction
       label: Garage Obstruction
@@ -145,6 +146,7 @@ schema:
   locks:
     - entity_id: str
       label: str?
+  locks_controls: bool
   obstruction_sensors:
     - entity_id: str
       label: str?

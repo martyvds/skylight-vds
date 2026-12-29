@@ -107,7 +107,7 @@ function Shell({ config, perf }: { config: UiConfig; perf: boolean }) {
         onToggleNightDim={() => void helpers.toggleNightDim()}
       />
       <div className="flex min-w-0 flex-1 flex-col">
-        <Header title={config.title} demo={config.demo} perfMode={perf} />
+        <Header title={config.title} demo={config.demo} perfMode={perf} config={config} />
         <main className="min-h-0 flex-1 pb-3 pl-2 pr-3">
           <Active config={config} />
         </main>

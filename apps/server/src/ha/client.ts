@@ -1,5 +1,6 @@
 import WebSocket from 'ws';
 import type { HaConnection } from '../config.js';
+import { fetchPicture, resolvePicture } from '../picture.js';
 import {
   HaError,
   type CameraSnapshot,
@@ -158,6 +159,12 @@ export class RealHaClient implements HaClient {
       contentType: res.headers.get('content-type') ?? 'image/jpeg',
       body: Buffer.from(await res.arrayBuffer()),
     };
+  }
+
+  async getEntityPicture(picture: string): Promise<CameraSnapshot> {
+    const target = resolvePicture(picture, this.conn.restBase);
+    if (!target) throw new HaError('entity_picture is not a fetchable image URL', 403);
+    return fetchPicture(target, this.conn.token);
   }
 
   /* --------------------------- WebSocket --------------------------- */

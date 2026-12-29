@@ -70,6 +70,11 @@ export interface HaClient {
     data: Record<string, unknown>,
   ): Promise<unknown>;
   getCameraSnapshot(entityId: string): Promise<CameraSnapshot>;
+  /**
+   * Fetch an `entity_picture` value (see picture.ts for what's allowed).
+   * The caller must only pass pictures of configured person entities.
+   */
+  getEntityPicture(picture: string): Promise<CameraSnapshot>;
   onStateChange(listener: StateChangeListener): () => void;
   close(): Promise<void>;
 }

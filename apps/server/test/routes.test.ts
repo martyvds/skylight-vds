@@ -92,8 +92,8 @@ function mockHa(): HaClient & { emit: StateChangeListener } {
     st('binary_sensor.garage_obstruction', 'on'),
     st('sensor.outdoor_temperature', '41.26', { unit_of_measurement: '°F' }),
     st('binary_sensor.smoke_detector', 'off', { device_class: 'smoke' }),
-    st('person.parent_1', 'home'),
-    st('person.kid_1', 'not_home'),
+    st('person.parent_1', 'home', { friendly_name: 'Parent One', entity_picture: '/api/image/serve/abc123/512x512' }),
+    st('person.kid_1', 'not_home', { friendly_name: 'Kid One' }),
     st('input_boolean.skylight_night_dim', 'on'),
     st('input_boolean.skylight_kiosk_screensaver', 'off'),
     st('input_text.skylight_dinner_tonight', 'Pasta night'),
@@ -119,6 +119,7 @@ function mockHa(): HaClient & { emit: StateChangeListener } {
     updateTodoItem: vi.fn(async () => undefined),
     callService: vi.fn(async () => ({})),
     getCameraSnapshot: vi.fn(async () => ({ contentType: 'image/jpeg', body: Buffer.from([0xff, 0xd8, 0xff]) })),
+    getEntityPicture: vi.fn(async () => ({ contentType: 'image/png', body: Buffer.from([0x89, 0x50, 0x4e, 0x47]) })),
     onStateChange: (l: StateChangeListener) => {
       listeners.add(l);
       return () => listeners.delete(l);
@@ -131,9 +132,11 @@ function mockHa(): HaClient & { emit: StateChangeListener } {
 describe('BFF routes (mocked HA)', () => {
   let ha: ReturnType<typeof mockHa>;
   let app: ReturnType<typeof createApp>;
+  let log: ReturnType<typeof vi.fn>;
   beforeEach(() => {
     ha = mockHa();
-    app = createApp({ config: runtime(false), ha });
+    log = vi.fn();
+    app = createApp({ config: runtime(false), ha, log });
   });
 
   it('GET /api/health', async () => {
@@ -359,8 +362,8 @@ describe('BFF routes (mocked HA)', () => {
       expect.objectContaining({ entity_id: 'binary_sensor.smoke_detector', display: 'OK', attention: false }),
     ]);
     expect(res.body.persons).toEqual([
-      { entity_id: 'person.parent_1', label: 'Parent 1', state: 'home', home: true, display: 'Home' },
-      { entity_id: 'person.kid_1', label: 'Kid 1', state: 'not_home', home: false, display: 'Away' },
+      expect.objectContaining({ entity_id: 'person.parent_1', label: 'Parent 1', state: 'home', home: true, display: 'Home' }),
+      expect.objectContaining({ entity_id: 'person.kid_1', label: 'Kid 1', state: 'not_home', home: false, display: 'Away' }),
     ]);
     expect(res.body.helpers).toEqual({
       dinner_tonight: 'Pasta night',
@@ -445,7 +448,6 @@ describe('BFF routes (mocked HA)', () => {
       ['cover', 'close_cover', 'cover.garage_door', {}],
       ['cover', 'stop_cover', 'cover.garage_door', {}],
       ['lock', 'lock', 'lock.back_door', {}],
-      ['lock', 'unlock', 'lock.front_door', {}],
       ['climate', 'set_hvac_mode', 'climate.main_floor', { hvac_mode: 'cool' }],
       ['media_player', 'media_play', 'media_player.living_room', {}],
       ['media_player', 'media_pause', 'media_player.living_room', {}],

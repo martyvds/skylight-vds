@@ -175,6 +175,11 @@ const rawSchema = z.object({
   // garage & locks
   covers: list(plainItem(['cover'])),
   locks: list(plainItem(['lock'])),
+  /**
+   * Allow lock.lock / lock.unlock from the tablet (unlock needs an on-screen
+   * confirmation and `confirm: true`). false = locks are display-only.
+   */
+  locks_controls: z.preprocess((v) => (v === null || v === undefined || v === '' ? undefined : v), z.boolean().default(true)),
   obstruction_sensors: list(plainItem(['binary_sensor'])),
   cameras: list(cameraItem),
   // controls / telemetry
@@ -213,6 +218,10 @@ export interface CalendarEntity extends LabeledEntity {
 export interface TodoEntity extends LabeledEntity {
   person: string | null;
 }
+export interface PersonEntity extends LabeledEntity {
+  /** The label from the config, or null when unset (the UI then uses the friendly_name). */
+  configuredLabel: string | null;
+}
 export interface CameraEntity extends LabeledEntity {
   id: string;
   refreshSeconds: number;
@@ -245,6 +254,8 @@ export interface DashboardConfig {
   helpers: HelpersConfig;
   covers: LabeledEntity[];
   locks: LabeledEntity[];
+  /** lock.lock / lock.unlock allowed from the dashboard. */
+  locks_controls: boolean;
   obstruction_sensors: LabeledEntity[];
   cameras: CameraEntity[];
   lights: LabeledEntity[];
@@ -253,7 +264,7 @@ export interface DashboardConfig {
   climate: LabeledEntity[];
   telemetry_sensors: LabeledEntity[];
   safety_sensors: LabeledEntity[];
-  persons: LabeledEntity[];
+  persons: PersonEntity[];
   homeInfo: LabeledEntity[];
 }
 
@@ -285,7 +296,7 @@ export function objectId(entityId: string): string {
   return entityId.split('.')[1] ?? entityId;
 }
 
-function objectIdLabel(entityId: string): string {
+export function objectIdLabel(entityId: string): string {
   return objectId(entityId)
     .split('_')
     .filter(Boolean)
@@ -309,6 +320,13 @@ function merge(...lists: Array<ReadonlyArray<{ entity_id: string; label?: string
     }
   }
   return out;
+}
+
+/** Persons keep track of whether the label was configured (production configs often omit it). */
+function persons(l: ReadonlyArray<{ entity_id: string; label?: string }> | null | undefined): PersonEntity[] {
+  const configured = new Map<string, string | null>();
+  for (const p of l ?? []) if (!configured.has(p.entity_id)) configured.set(p.entity_id, p.label ?? null);
+  return merge(l).map((p) => ({ ...p, configuredLabel: configured.get(p.entity_id) ?? null }));
 }
 
 function asList<T>(v: T | T[] | null | undefined): T[] {
@@ -439,6 +457,7 @@ export function normalizeConfig(raw: unknown): DashboardConfig {
     helpers,
     covers: merge(c.covers),
     locks: merge(c.locks),
+    locks_controls: c.locks_controls,
     obstruction_sensors: merge(c.obstruction_sensors),
     cameras,
     lights: merge(c.lights, c.controls?.lights),
@@ -447,7 +466,7 @@ export function normalizeConfig(raw: unknown): DashboardConfig {
     climate: merge(asList(c.climate), asList(c.controls?.climate)),
     telemetry_sensors: merge(c.telemetry_sensors),
     safety_sensors: merge(c.safety_sensors),
-    persons: merge(c.persons),
+    persons: persons(c.persons),
     homeInfo: merge(c.homeInfo),
   };
 }
@@ -494,7 +513,9 @@ export const DEMO_DASHBOARD_RAW = {
   locks: [
     { entity_id: 'lock.front_door', label: 'Front Door' },
     { entity_id: 'lock.back_door', label: 'Back Door' },
+    { entity_id: 'lock.patio_door', label: 'Patio Door' },
   ],
+  locks_controls: true,
   obstruction_sensors: [{ entity_id: 'binary_sensor.garage_door_obstruction', label: 'Garage Obstruction' }],
   cameras: [
     { id: 'front_door', entity_id: 'camera.front_door', label: 'Front Door' },
@@ -622,6 +643,8 @@ export function loadConfig(opts: LoadOptions = {}): RuntimeConfig {
   const perfOverride = truthy(env.PERF_MODE);
   if (perfOverride !== undefined) dashboard.perfMode = perfOverride;
   if (env.DASHBOARD_TITLE) dashboard.title = env.DASHBOARD_TITLE;
+  const locksOverride = truthy(env.LOCKS_CONTROLS);
+  if (locksOverride !== undefined) dashboard.locks_controls = locksOverride;
 
   const port = Number(env.PORT ?? 8099);
   if (!Number.isInteger(port) || port <= 0 || port > 65535) {
@@ -706,6 +729,8 @@ export function publicConfig(rc: RuntimeConfig, calendars: CalendarEntity[] = rc
     activeViewOptions: [...ACTIVE_VIEW_OPTIONS],
     covers: d.covers,
     locks: d.locks,
+    /** Lock tiles are tappable (lock, confirmed unlock). */
+    locksControls: d.locks_controls && d.locks.length > 0,
     obstruction_sensors: d.obstruction_sensors,
     cameras: d.cameras.map((c) => ({ id: c.id, entity_id: c.entity_id, label: c.label, refreshSeconds: c.refreshSeconds })),
     lights: d.lights,
@@ -714,7 +739,7 @@ export function publicConfig(rc: RuntimeConfig, calendars: CalendarEntity[] = rc
     climate: d.climate,
     telemetry_sensors: d.telemetry_sensors,
     safety_sensors: d.safety_sensors,
-    persons: d.persons,
+    persons: d.persons.map((p) => ({ entity_id: p.entity_id, label: p.label })),
     homeInfo: d.homeInfo,
   };
 }

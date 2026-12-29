@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import {
   ACTIVE_VIEW_OPTIONS,
@@ -26,8 +27,26 @@ import {
 import { HaError, type HaClient, type HaState, type TodoStatus } from './ha/types.js';
 import { resolveCalendarRange } from './calendarRange.js';
 import { fetchForecastWithFallback, mergeForecastDaily, type ForecastTypeCache } from './weather.js';
+import { isAllowedPictureType, MAX_PICTURE_BYTES, pictureVersion } from './picture.js';
 
-export const VERSION = '0.1.3';
+/**
+ * Server version from apps/server/package.json (`../package.json` from both
+ * src/ and dist/; the Docker image ships it next to dist/). Falls back to the
+ * BUILD_VERSION env var, so the health endpoint can't drift from the release.
+ */
+export function readVersion(env: NodeJS.ProcessEnv = process.env): string {
+  try {
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    const pkg = JSON.parse(fs.readFileSync(path.resolve(here, '../package.json'), 'utf8')) as { version?: unknown };
+    if (typeof pkg.version === 'string' && pkg.version) return pkg.version;
+  } catch {
+    /* fall through */
+  }
+  const b = env.BUILD_VERSION;
+  return b && /^\d+\.\d+\.\d+/.test(b) ? b : '0.0.0-dev';
+}
+
+export const VERSION = readVersion();
 
 /** How long resolved HA metadata (time zone, auto calendar list) is reused. */
 const TIME_ZONE_TTL_MS = 60 * 60_000;
@@ -44,6 +63,8 @@ export const SERVICE_ALLOWLIST: Record<string, Record<string, readonly string[]>
   fan: { turn_on: ['percentage'], turn_off: [], toggle: [] },
   switch: { turn_on: [], turn_off: [], toggle: [] },
   cover: { open_cover: [], close_cover: [], stop_cover: [] },
+  // Only for the configured `locks` list, only with locks_controls, and
+  // unlock needs `confirm: true` in the request body (see extraServiceChecks).
   lock: { lock: [], unlock: [] },
   climate: {
     set_temperature: ['temperature', 'target_temp_low', 'target_temp_high', 'hvac_mode'],
@@ -72,9 +93,20 @@ type Check = { ok: true } | { ok: false; error: string };
 function extraServiceChecks(
   d: DashboardConfig,
   domain: string,
+  service: string,
   ids: string[],
   data: Record<string, unknown>,
+  confirmed: boolean,
 ): Check {
+  if (domain === 'lock') {
+    if (!d.locks_controls) return { ok: false, error: 'lock controls are disabled (locks_controls: false)' };
+    if (ids.some((id) => !d.locks.some((l) => l.entity_id === id))) {
+      return { ok: false, error: 'lock services are only allowed for configured locks' };
+    }
+    if (service === 'unlock' && !confirmed) {
+      return { ok: false, error: 'lock.unlock requires confirm: true' };
+    }
+  }
   if (domain === 'input_select') {
     // Only the configured active_view helper, and only its known options.
     if (!d.helpers.active_view || ids.some((id) => id !== d.helpers.active_view)) {
@@ -107,6 +139,8 @@ export interface AppDeps {
   startedAt?: number;
   /** Clock (tests). */
   now?: () => number;
+  /** Security log (rejected service calls, refused pictures). Defaults to console.warn. */
+  log?: (msg: string) => void;
 }
 
 type Handler = (req: Request, res: Response) => Promise<unknown>;
@@ -116,7 +150,13 @@ const wrap =
     fn(req, res).catch(next);
   };
 
-export function createApp({ config, ha, startedAt = Date.now(), now = Date.now }: AppDeps) {
+export function createApp({
+  config,
+  ha,
+  startedAt = Date.now(),
+  now = Date.now,
+  log = (m: string) => console.warn(m),
+}: AppDeps) {
   const app = express();
   const d = config.dashboard;
   const demo = config.demo;
@@ -344,6 +384,69 @@ export function createApp({ config, ha, startedAt = Date.now(), now = Date.now }
     }),
   );
 
+  /* --------------------------------- persons --------------------------------- */
+
+  /** Presence for the header (every view). */
+  app.get(
+    '/api/persons',
+    wrap(async (_req, res) => {
+      const states = await statesFor(d.persons.map((p) => p.entity_id));
+      res.json({ demo, persons: d.persons.map((p) => formatPerson(p, states.get(p.entity_id) ?? null)) });
+    }),
+  );
+
+  /** Short-lived cache so every tablet refresh doesn't refetch the avatars. */
+  const PICTURE_TTL_MS = 10 * 60_000;
+  const pictureCache = new Map<string, { picture: string; contentType: string; body: Buffer; at: number }>();
+
+  /**
+   * Avatar proxy. Only configured person.* entities, and only the image their
+   * own `entity_picture` points to (resolved and fetched by the HA client,
+   * see picture.ts: no redirects, raster types, size cap, no token off-HA).
+   */
+  app.get(
+    '/api/persons/:id/picture',
+    wrap(async (req, res) => {
+      const id = req.params.id!;
+      const person =
+        d.persons.find((p) => p.entity_id === id) ?? d.persons.find((p) => objectId(p.entity_id) === id);
+      if (!person) {
+        log(`[security] picture refused: "${id.slice(0, 80).replace(/[^\x20-\x7e]/g, '?')}" is not a configured person`);
+        return res.status(404).json({ error: 'person not configured' });
+      }
+      const state = await ha.getState(person.entity_id);
+      const picture = state?.attributes.entity_picture;
+      if (typeof picture !== 'string' || picture.trim() === '') {
+        return res.status(404).json({ error: 'no picture' });
+      }
+      let hit = pictureCache.get(person.entity_id);
+      if (!hit || hit.picture !== picture || now() - hit.at > PICTURE_TTL_MS) {
+        let img;
+        try {
+          img = await ha.getEntityPicture(picture);
+        } catch (err) {
+          if (err instanceof HaError && (err.status === 403 || err.status === 415 || err.status === 413)) {
+            log(`[security] picture refused for ${person.entity_id}: ${err.message}`);
+          }
+          throw err;
+        }
+        // Defense in depth: re-check what the client returned.
+        if (!isAllowedPictureType(img.contentType) || img.body.length > MAX_PICTURE_BYTES) {
+          log(`[security] picture refused for ${person.entity_id}: bad type or size`);
+          return res.status(415).json({ error: 'picture type not allowed' });
+        }
+        hit = { picture, contentType: img.contentType.split(';')[0]!.trim().toLowerCase(), body: img.body, at: now() };
+        pictureCache.set(person.entity_id, hit);
+      }
+      res.setHeader('Content-Type', hit.contentType);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Security-Policy', "default-src 'none'");
+      res.setHeader('Cache-Control', 'private, max-age=600');
+      res.setHeader('ETag', `"${pictureVersion(picture)}"`);
+      res.send(hit.body);
+    }),
+  );
+
   app.get(
     '/api/controls',
     wrap(async (_req, res) => {
@@ -366,21 +469,27 @@ export function createApp({ config, ha, startedAt = Date.now(), now = Date.now }
         service?: unknown;
         entityId?: unknown;
         data?: unknown;
+        confirm?: unknown;
+      };
+      const deny = (status: number, error: string) => {
+        const line = `[security] service call rejected (${status}): ${String(body.domain).slice(0, 40)}.${String(body.service).slice(0, 40)} - ${error}`;
+        log(line.replace(/[^\x20-\x7e]/g, '?'));
+        return res.status(status).json({ error });
       };
       const domain = typeof body.domain === 'string' ? body.domain : '';
       const service = typeof body.service === 'string' ? body.service : '';
       if (!/^[a-z_]+$/.test(domain) || !/^[a-z_]+$/.test(service)) {
-        return res.status(400).json({ error: 'domain and service are required' });
+        return deny(400, 'domain and service are required');
       }
       const services = Object.prototype.hasOwnProperty.call(SERVICE_ALLOWLIST, domain)
         ? SERVICE_ALLOWLIST[domain]!
         : null;
       if (!services) {
-        return res.status(403).json({ error: `domain "${domain}" is not allowed` });
+        return deny(403, `domain "${domain}" is not allowed`);
       }
       const allowedKeys = Object.prototype.hasOwnProperty.call(services, service) ? services[service]! : null;
       if (!allowedKeys) {
-        return res.status(403).json({ error: `service "${domain}.${service}" is not allowed` });
+        return deny(403, `service "${domain}.${service}" is not allowed`);
       }
       const rawData =
         body.data && typeof body.data === 'object' && !Array.isArray(body.data)
@@ -389,20 +498,20 @@ export function createApp({ config, ha, startedAt = Date.now(), now = Date.now }
       const rawIds = body.entityId ?? rawData.entity_id;
       const ids = ([] as unknown[]).concat(rawIds ?? []);
       if (ids.length === 0 || !ids.every((x): x is string => typeof x === 'string')) {
-        return res.status(400).json({ error: 'entityId is required' });
+        return deny(400, 'entityId is required');
       }
       for (const id of ids) {
-        if (!allowed.has(id)) return res.status(403).json({ error: `entity "${id}" is not configured` });
+        if (!allowed.has(id)) return deny(403, `entity "${id}" is not configured`);
         if (id.split('.')[0] !== domain) {
-          return res.status(403).json({ error: `entity "${id}" does not belong to domain "${domain}"` });
+          return deny(403, `entity "${id}" does not belong to domain "${domain}"`);
         }
       }
       // Only pass through the data keys this service needs. This also keeps
       // callers from targeting areas/devices/labels through the payload.
       const data: Record<string, unknown> = {};
       for (const k of allowedKeys) if (rawData[k] !== undefined) data[k] = rawData[k];
-      const extra = extraServiceChecks(d, domain, ids, data);
-      if (!extra.ok) return res.status(403).json({ error: extra.error });
+      const extra = extraServiceChecks(d, domain, service, ids, data, body.confirm === true);
+      if (!extra.ok) return deny(403, extra.error);
       data.entity_id = ids.length === 1 ? ids[0] : ids;
       await ha.callService(domain, service, data);
       res.json({ ok: true, demo });

@@ -37,6 +37,8 @@ export interface UiConfig {
   activeViewOptions: string[];
   covers: LabeledEntity[];
   locks: LabeledEntity[];
+  /** Lock tiles are tappable (lock; unlock after confirmation). Optional for older cached payloads (= off). */
+  locksControls?: boolean;
   obstruction_sensors: LabeledEntity[];
   cameras: Array<{ id: string; entity_id: string; label: string; refreshSeconds: number }>;
   lights: LabeledEntity[];
@@ -150,12 +152,28 @@ export interface HomeInfoItem {
   attention: boolean;
 }
 
+/** formatPerson in apps/server/src/format.ts. */
 export interface PersonInfo {
   entity_id: string;
+  /** Short name: configured label, else the first word of friendly_name. */
   label: string;
+  /** Full name for tooltips. Optional for older cached payloads. */
+  name?: string;
+  /** HA state: home, not_home, a zone name, unknown, unavailable. */
   state: string;
   home: boolean;
+  /** false = unknown / unavailable. Optional for older cached payloads. */
+  available?: boolean;
+  /** "Home", "Away", a zone name like "Work", or "Unknown". */
   display: string;
+  /** Version token for GET api/persons/:entityId/picture; null = no picture (initials). */
+  picture?: string | null;
+}
+
+/** GET /api/persons (header presence). */
+export interface PersonsData {
+  demo: boolean;
+  persons: PersonInfo[];
 }
 
 /** Helper values; null = unset / empty / unknown / not configured. */

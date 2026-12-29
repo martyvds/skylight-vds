@@ -13,6 +13,8 @@ import type {
   HomeInfoData,
   HomeInfoItem,
   LabeledEntity,
+  PersonInfo,
+  PersonsData,
   TodosData,
   UiConfig,
   WeatherData,
@@ -62,7 +64,8 @@ export function demoConfig(): UiConfig {
     helpers: HELPER_IDS,
     activeViewOptions: ['Home', 'Calendar', 'Chores', 'Cameras', 'Controls'],
     covers: [e('cover.garage_door', 'Garage Door')],
-    locks: [e('lock.front_door', 'Front Door')],
+    locks: [e('lock.front_door', 'Front Door'), e('lock.back_door', 'Back Door'), e('lock.patio_door', 'Patio Door')],
+    locksControls: true,
     obstruction_sensors: [e('binary_sensor.garage_door_obstruction', 'Garage Obstruction')],
     cameras: [{ id: 'front_door', entity_id: 'camera.front_door', label: 'Front Door', refreshSeconds: 10 }],
     lights: [e('light.living_room', 'Living Room')],
@@ -71,7 +74,7 @@ export function demoConfig(): UiConfig {
     climate: [e('climate.main_floor', 'Main Floor')],
     telemetry_sensors: [e('sensor.outdoor_temperature', 'Outside')],
     safety_sensors: [e('binary_sensor.smoke_detector', 'Smoke')],
-    persons: [e('person.parent_1', 'Parent 1'), e('person.kid_1', 'Kid 1')],
+    persons: DEMO_PERSONS.map((p) => e(p.entity_id, p.label)),
     homeInfo: [],
   };
 }
@@ -205,6 +208,34 @@ export function demoTodos(): TodosData {
   };
 }
 
+const person = (entity_id: string, label: string, state: string): PersonInfo => ({
+  entity_id,
+  label,
+  name: label,
+  state,
+  home: state === 'home',
+  available: true,
+  display: state === 'home' ? 'Home' : state === 'not_home' ? 'Away' : state,
+  picture: null,
+});
+
+const DEMO_PERSONS: PersonInfo[] = [
+  person('person.parent_1', 'Parent 1', 'home'),
+  person('person.parent_2', 'Parent 2', 'Work'),
+  person('person.kid_1', 'Kid 1', 'home'),
+  person('person.kid_2', 'Kid 2', 'not_home'),
+];
+
+const DEMO_LOCKS = (): HomeInfoItem[] => [
+  tile('lock.front_door', 'Front Door', 'locked', 'Locked'),
+  { ...tile('lock.back_door', 'Back Door', 'unlocked', 'Unlocked'), attention: true },
+  { ...tile('lock.patio_door', 'Patio Door', 'unavailable', 'Unavailable'), attention: true },
+];
+
+export function demoPersons(): PersonsData {
+  return { demo: true, persons: DEMO_PERSONS };
+}
+
 export function demoHomeInfo(): HomeInfoData {
   return {
     demo: true,
@@ -213,13 +244,10 @@ export function demoHomeInfo(): HomeInfoData {
       covers: [tile('cover.garage_door', 'Garage Door', 'closed', 'Closed')],
       obstruction_sensors: [tile('binary_sensor.garage_door_obstruction', 'Garage Obstruction', 'off', 'Clear')],
     },
-    locks: [tile('lock.front_door', 'Front Door', 'locked', 'Locked')],
+    locks: DEMO_LOCKS(),
     telemetry_sensors: [tile('sensor.outdoor_temperature', 'Outside', '64', '64°F')],
     safety_sensors: [tile('binary_sensor.smoke_detector', 'Smoke', 'off', 'OK')],
-    persons: [
-      { entity_id: 'person.parent_1', label: 'Parent 1', state: 'home', home: true, display: 'Home' },
-      { entity_id: 'person.kid_1', label: 'Kid 1', state: 'not_home', home: false, display: 'Away' },
-    ],
+    persons: DEMO_PERSONS,
     helpers: DEMO_HELPERS,
     cameras: [],
   };
@@ -248,7 +276,7 @@ export function demoControls(): ControlsData {
       },
     ],
     covers: [tile('cover.garage_door', 'Garage Door', 'closed', 'Closed')],
-    locks: [tile('lock.front_door', 'Front Door', 'locked', 'Locked')],
+    locks: DEMO_LOCKS(),
     obstruction_sensors: [],
   };
 }

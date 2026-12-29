@@ -3,12 +3,16 @@ import { useBffReachable } from '../lib/connectivity';
 import { formatLongDate, formatTime } from '../lib/format';
 import { useHelpers } from '../lib/helpers';
 import { useLive } from '../lib/LiveContext';
+import type { UiConfig } from '../lib/types';
 import { NoteIcon, UtensilsIcon } from './Icons';
+import { Presence } from './Presence';
 
 interface HeaderProps {
   title: string;
   demo: boolean;
   perfMode: boolean;
+  /** For the presence avatars (config.persons). */
+  config?: UiConfig;
 }
 
 export function useNow(stepMs = 10_000): Date {
@@ -20,27 +24,33 @@ export function useNow(stepMs = 10_000): Date {
   return now;
 }
 
-export function Header({ title, demo, perfMode }: HeaderProps) {
+export function Header({ title, demo, perfMode, config }: HeaderProps) {
   const now = useNow();
   const { values } = useHelpers();
+  // 76px: room for the stacked presence (avatar + name + place, 62px) with a
+  // vertical margin, and for the chips' small label over the value.
   return (
-    <header className="flex h-[64px] shrink-0 items-center gap-4 pl-2 pr-5">
-      <div className="flex shrink-0 items-baseline gap-3">
-        <h1 className="max-w-[260px] truncate text-[22px] font-semibold tracking-tight text-white">{title}</h1>
-        {demo && (
-          <span className="rounded-full bg-accent/20 px-2.5 py-0.5 text-xs font-medium text-indigo-100">Demo data</span>
+    <header className="flex h-[76px] shrink-0 items-center gap-3 pl-2 pr-5">
+      {/* Badges sit under the title so demo mode leaves the same room for presence and chips as production. */}
+      <div className="flex min-w-0 shrink flex-col justify-center">
+        <h1 className="min-w-[96px] max-w-[260px] truncate text-[22px] font-semibold leading-[28px] tracking-tight text-white">{title}</h1>
+        {(demo || perfMode) && (
+          <div className="mt-0.5 flex items-center gap-2 text-[12px] leading-[16px]">
+            {demo && <span className="whitespace-nowrap rounded-full bg-accent/20 px-2 font-medium text-indigo-100">Demo data</span>}
+            {perfMode && <span className="text-white/45">perf</span>}
+          </div>
         )}
-        {perfMode && <span className="text-xs text-white/35">perf</span>}
       </div>
+      {config && <Presence config={config} />}
       <div className="flex min-w-0 flex-1 items-center justify-center gap-2">
         {values.dinner_tonight && (
           <HeaderChip icon={<UtensilsIcon size={16} />} label="Dinner tonight" text={values.dinner_tonight} tone="amber" />
         )}
         {values.family_note && (
-          <HeaderChip icon={<NoteIcon size={16} />} label="Note" text={values.family_note} tone="indigo" />
+          <HeaderChip icon={<NoteIcon size={16} />} label="Note" text={values.family_note} tone="indigo" className="shrink-[3]" />
         )}
       </div>
-      <div className="flex shrink-0 items-center gap-5">
+      <div className="flex shrink-0 items-center gap-4">
         <ConnectionStatus />
         <div className="text-right leading-tight">
           <div className="text-[26px] font-semibold tabular-nums text-white">{formatTime(now)}</div>
@@ -51,13 +61,35 @@ export function Header({ title, demo, perfMode }: HeaderProps) {
   );
 }
 
-function HeaderChip({ icon, label, text, tone }: { icon: ReactNode; label: string; text: string; tone: 'amber' | 'indigo' }) {
+/** Not interactive: small uppercase label ("Dinner tonight") over the value. */
+export function HeaderChip({
+  icon,
+  label,
+  text,
+  tone,
+  className = '',
+}: {
+  icon: ReactNode;
+  label: string;
+  text: string;
+  tone: 'amber' | 'indigo';
+  /** e.g. a flex-shrink weight; the note gives up space before dinner does. */
+  className?: string;
+}) {
   const iconCls = tone === 'amber' ? 'text-amber-200' : 'text-indigo-200';
+  const labelCls = tone === 'amber' ? 'text-amber-100/75' : 'text-indigo-100/75';
   return (
-    <div className="glass-chip flex h-10 min-w-0 max-w-[48%] items-center gap-2 px-3" title={`${label}: ${text}`}>
+    <div
+      className={`glass-chip flex h-[52px] min-w-0 max-w-[65%] items-center gap-2 pl-2.5 pr-3 ${className}`}
+      title={`${label}: ${text}`}
+      aria-label={`${label}: ${text}`}
+      data-chip={tone}
+    >
       <span className={`shrink-0 ${iconCls}`}>{icon}</span>
-      <span className="shrink-0 text-[11px] font-semibold uppercase tracking-wider text-white/45">{label}</span>
-      <span className="truncate text-[15px] font-medium text-white">{text}</span>
+      <span className="flex min-w-0 flex-col">
+        <span className={`truncate text-[11px] font-semibold uppercase leading-[14px] tracking-wide ${labelCls}`}>{label}</span>
+        <span className="truncate text-[15px] font-medium leading-[20px] text-white">{text}</span>
+      </span>
     </div>
   );
 }

@@ -3,7 +3,6 @@ import {
   BulbIcon,
   FanIcon,
   GarageIcon,
-  LockIcon,
   MinusIcon,
   PauseIcon,
   PlayIcon,
@@ -17,6 +16,7 @@ import { demoControls } from '../lib/demo';
 import { round } from '../lib/format';
 import type { ClimateInfo, ControlsData, HomeInfoItem, UiConfig } from '../lib/types';
 import { useResource, type Resource } from '../lib/useResource';
+import { LockError, LockRow, UnlockConfirm, useLockControls } from './locks';
 
 /* ------------------------------------------------------------------ */
 /* Data + actions                                                      */
@@ -135,7 +135,7 @@ export function useControls(config: UiConfig): ControlsApi {
   return { r, error, flash, activateScene, toggleLight, allLights, toggleFan, call, setTemperature };
 }
 
-/** Two-tap confirmation for doors and locks. */
+/** Two-tap confirmation for garage doors. */
 function useConfirm(timeoutMs = 4000) {
   const [armed, setArmed] = useState<string | null>(null);
   useEffect(() => {
@@ -409,9 +409,14 @@ function statusTone(item: HomeInfoItem) {
   return item.attention ? 'text-amber-200' : 'text-white/70';
 }
 
-export function GarageLocksSection({ c }: { c: ControlsApi }) {
+/**
+ * Garage doors (two-tap confirm) and locks. Locks use the shared lock flow:
+ * single-tap lock, unlock only after the confirmation dialog.
+ */
+export function GarageLocksSection({ c, locksControls = false }: { c: ControlsApi; locksControls?: boolean }) {
   const d = c.r.data;
   const confirm = useConfirm();
+  const locks = useLockControls(d?.locks ?? [], locksControls, c.r.refresh);
   if (!d || d.covers.length + d.locks.length === 0) return null;
   const obstructed = d.obstruction_sensors.filter((o) => o.attention && o.state === 'on');
 
@@ -457,34 +462,16 @@ export function GarageLocksSection({ c }: { c: ControlsApi }) {
         );
       })}
       {d.locks.length > 0 && <SectionLabel>Locks</SectionLabel>}
-      {d.locks.map((l) => {
-        const locked = l.state === 'locked';
-        const service = locked ? 'unlock' : 'lock';
-        const key = `${l.entity_id}:${service}`;
-        const dead = l.state === 'unavailable' || l.state === 'unknown';
-        return (
-          <div key={l.entity_id} className={`flex min-h-[56px] items-center gap-3 rounded-xl px-3 ${l.attention ? 'bg-amber-400/10' : 'glass-chip'}`}>
-            <LockIcon size={22} open={!locked} className={l.attention ? 'text-amber-300' : 'text-emerald-300/90'} />
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-[15px] text-white">{l.label}</div>
-              <div className={`text-xs ${statusTone(l)}`}>{l.display}</div>
-            </div>
-            <button
-              type="button"
-              disabled={dead}
-              onClick={() => {
-                // Locking is always safe; unlocking needs a second tap.
-                if (service === 'lock' || confirm.tap(key)) void c.call('lock', service, l.entity_id, {}, 'Lock did not respond');
-              }}
-              className={`pressable touch min-w-[96px] rounded-xl px-3 text-xs font-semibold disabled:opacity-40 ${
-                confirm.armed === key ? 'bg-amber-400/30 text-amber-50' : 'bg-white/15 text-white'
-              }`}
-            >
-              {confirm.armed === key ? 'Tap to confirm' : locked ? 'Unlock' : 'Lock'}
-            </button>
-          </div>
-        );
-      })}
+      {d.locks.map((l) => (
+        <LockRow
+          key={l.entity_id}
+          item={l}
+          view={locks.controller.view(l)}
+          onTap={locksControls ? () => locks.controller.tap(l) : undefined}
+        />
+      ))}
+      <LockError locks={locks} />
+      <UnlockConfirm locks={locks} />
     </div>
   );
 }

@@ -48,7 +48,7 @@ export function ControlsView({ config }: ViewProps) {
         {hasDoorsMedia && (
           <Card title="Garage, locks & media">
             <div className="scroll-y -mr-2 flex flex-1 flex-col gap-3 pr-2">
-              <GarageLocksSection c={c} />
+              <GarageLocksSection c={c} locksControls={config.locksControls === true} />
               <MediaSection c={c} />
             </div>
           </Card>
