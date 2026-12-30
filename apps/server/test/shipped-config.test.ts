@@ -93,8 +93,8 @@ describe('ha-addon/config.yaml', () => {
     expect(addon.schema.calendars_exclude).toEqual(['str']);
   });
 
-  it('is version 0.1.11 with matching changelog entries and package versions', () => {
-    expect(addon.version).toBe('0.1.11');
+  it('is version 0.1.12 with matching changelog entries and package versions', () => {
+    expect(addon.version).toBe('0.1.12');
     for (const f of ['ha-addon/CHANGELOG.md', 'CHANGELOG.md']) {
       expect(fs.readFileSync(path.join(ROOT, f), 'utf8'), f).toMatch(/^## 0\.1\.11/m);
     }
@@ -136,6 +136,7 @@ describe('ha-addon/config.yaml', () => {
         brightness_service: 'str?',
         brightness_key: 'str?',
         brightness_max: 'int(1,255)?',
+        default_brightness: 'int(0,100)?',
         screen_on_service: 'str?',
         screen_off_service: 'str?',
         status_entity: 'str?',

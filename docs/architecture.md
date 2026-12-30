@@ -605,7 +605,7 @@ other one is tried, so either link works for either kind of album.
   `403`). The zod schema is strict (unknown keys → `400`); temperatures must
   be JSON numbers (finite), within the entity's `min_temp` / `max_temp`
   (HA defaults 7-35 °C / 45-95 °F when not reported), `temperature` xor
-  `target_temp_low` + `target_temp_high` (both, low <= high, and only if
+  `target_temp_low` + `target_temp_high` (both, low <= high - 2 °F or - 1 °C, and only if
   `supported_features` allows it), and the type must match the current mode
   (`temperature` in heat / cool, low + high in heat_cool, nothing in off);
   `hvac_mode` from `hvac_modes` and alone.
@@ -640,15 +640,14 @@ Server modules in `apps/server/src/settings/`:
   Writes: temp file in the same directory, fsync, rename, fsync the dir.
 - `schedule.ts` (pure, injected clock): `inWindow` (wraps midnight; start ==
   end = never), `localMinute` (`Intl.DateTimeFormat` with `timeZone`,
-  `hourCycle: 'h23'`), `eventsAt`, `reconcileTarget`, `targetBrightness`,
+  `hourCycle: 'h23'`), `eventsAt`, `reconcileTarget`,
   `screenOnBrightness` (dim level inside the dim window, else the saved
-  brightness, else `null` = leave the device's brightness alone),
-  effective values (`defaultsFor`: brightness 100, the screensaver options,
+  brightness, else the screen's default, else the global `default_brightness`),
+  effective values (`defaultsFor`: brightness = screen default or global default, the screensaver options,
   dim window = quiet hours, no dim level).
 - `actions.ts`: `ScreenActions`. Screen on = `screen_on_service`, then the
-  brightness when one is given (`screenOnBrightness`; since 0.1.11 never the
-  100 default). Morning on, startup reconciliation and the test cycle (off,
-  10 s, on; brightness = the request's, else the saved one) all use it.
+  brightness when one is given (`screenOnBrightness`). Morning on, startup
+  reconciliation and the test cycle (off, 10 s, on) all use it.
   Night off = `screen_off_service`.
   Demo mode logs `[screens] (demo) <id>: <action>` and never calls HA. Logs
   carry the screen id and action only.
@@ -658,9 +657,11 @@ Server modules in `apps/server/src/settings/`:
   system zone (cached for an hour). Logs `[scheduler] started (tz=<zone or
   system>, screens=<screens with services>)` on start. Startup reconciliation: inside the off
   window ([off time, on time), using the on time even when morning-on is
-  disabled, so a noon restart never turns a screen off) → off; else, when
-  morning-on is enabled → the morning sequence; else, when a dim level or a
-  saved brightness exists → the dim or normal brightness. Screens without any
+  disabled, so a noon restart never turns a screen off) → off; else, when the
+  status entity reports `screen_on: false` and morning-on is enabled → the
+  morning sequence; else power is left alone and the dim or effective
+  brightness is sent only when the device reading differs from it. Unknown
+  readings send nothing. Each decision is logged. Screens without any
   service are skipped.
 - **Off wins.** At the off minute only `screen_off` fires; dim / undim edges
   inside the off window are dropped, since a brightness call can light the
@@ -675,13 +676,12 @@ localStorage `skylight-dashboard:screen` → `default`; ids not in
 same id; `ScreensaverProvider` uses those effective interval / idle values
 instead of the add-on options. `views/SettingsView.tsx` edits any screen
 (debounced PUTs, sliders save on release) and only enables hardware controls
-whose capability is true. With no saved brightness the slider starts at
-`status.brightnessPct` (`statusBrightnessPct` in `settings/routes.ts`: a
-`brightness` attribute, 0-255 for `light.*`, else scaled by
-`brightness_max`; or the numeric state of a brightness sensor, i.e. unit `%`
-or "brightness" in the entity id / friendly name), else 100. That value is
-only displayed (and used by **Apply brightness**); nothing is saved until
-the slider moves.
+whose capability is true. The slider shows the saved brightness, else the
+effective default. Tablet status shows `status.brightnessPct`
+(`statusBrightnessPct` in `settings/deviceStatus.ts`: the `screen_brightness`
+attribute 0-100, else a `brightness` attribute, 0-255 for `light.*` and
+`brightness_max` for others, else the numeric state of a brightness sensor),
+plus `screen_on` and `screensaver_active` when reported.
 
 ## Climate Control card (0.1.11)
 
@@ -728,7 +728,7 @@ climate_controls: true                # default true; false = status only
   rollback); setpoint taps pause until the mode change is confirmed, and an
   optimistic setpoint of the wrong kind is dropped when the mode changes.
   Dual mode steps low / high separately and always sends both, keeping
-  low <= high. At 1280×720 (demo) the heat_cool row measures 350 px with the
+  low <= high - 2 °F (1 °C). At 1280×720 (demo) the heat_cool row measures 350 px with the
   temperature block 90 px and two 128 px steppers (44 px buttons), no
   overflow; the card is 257 px tall vs 266 px in heat. Controls need
   `climateControls` and a connected thermostat. All buttons are >= 44 px.

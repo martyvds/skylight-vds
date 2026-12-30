@@ -110,9 +110,12 @@ describe('Settings brightness slider start value', () => {
     expect(shownBrightness(base(40, status(80)))).toEqual({ value: 40, fromDevice: false });
   });
 
-  it('no saved brightness: starts from the tablet reading (not saved)', () => {
-    expect(shownBrightness(base(null, status(80)))).toEqual({ value: 80, fromDevice: true });
-    expect(shownBrightness(base(null, status(0)))).toEqual({ value: 0, fromDevice: true });
+  it('no saved brightness: starts from the effective default, not the tablet reading', () => {
+    expect(shownBrightness(base(null, status(80)))).toEqual({ value: 100, fromDevice: false });
+    expect(shownBrightness(base(null, status(0)))).toEqual({ value: 100, fromDevice: false });
+    const custom = base(null, status(20));
+    custom.effective.brightness = 65;
+    expect(shownBrightness(custom)).toEqual({ value: 65, fromDevice: false });
   });
 
   it('falls back to 100 without a reading or status entity', () => {

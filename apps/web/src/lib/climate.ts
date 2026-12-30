@@ -35,14 +35,29 @@ export function stepSetpoint(value: number, dir: 1 | -1, t: Limits): number {
   return clampSetpoint(value + dir * (t.step > 0 ? t.step : 1), t);
 }
 
-/** Step one end of a low / high pair; keeps low <= high (an end stops at the other). */
-export function stepRange(low: number, high: number, end: RangeEnd, dir: 1 | -1, t: Limits): { low: number; high: number } {
-  if (end === 'low') return { low: Math.min(stepSetpoint(low, dir, t), high), high };
-  return { low, high: Math.max(stepSetpoint(high, dir, t), low) };
+/** Minimum distance between the low and high setpoints in heat_cool: 2 °F or 1 °C. */
+export function rangeGap(unit?: string): number {
+  return unit && /c/i.test(unit) ? 1 : 2;
+}
+
+/** Step one end of a low / high pair, keeping low <= high - gap. */
+export function stepRange(low: number, high: number, end: RangeEnd, dir: 1 | -1, t: Limits, unit = '°F'): { low: number; high: number } {
+  const gap = rangeGap(unit);
+  const v = stepSetpoint(end === 'low' ? low : high, dir, t);
+  if (end === 'low') {
+    if (dir < 0) return { low: v, high };
+    // If HA already reports a narrower range, raising low must not widen the error.
+    const next = Math.min(v, Number((high - gap).toFixed(3)));
+    return { low: Math.max(low, next), high };
+  }
+  if (dir > 0) return { low, high: v };
+  const next = Math.max(v, Number((low + gap).toFixed(3)));
+  return { low, high: Math.min(high, next) };
 }
 
 /** Setpoint kind of the thermostat's current mode (the BFF decides; older payloads fall back to `dual`). */
 export function setpointKind(t: ThermostatData): 'single' | 'range' | 'none' {
+  if (t.hvac_mode === 'off') return 'none';
   if (t.setpoint_kind) return t.setpoint_kind;
   if (t.dual) return 'range';
   return t.temperature !== null ? 'single' : 'none';
@@ -171,7 +186,13 @@ export class ClimateController {
   }
 
   /** Setpoint to display: the optimistic one, else HA's. */
+  private unit = '°F';
+  setUnit(unit: string): void {
+    this.unit = unit;
+  }
+
   shown(t: ThermostatData): Setpoint | null {
+    if (t.hvac_mode === 'off') return null;
     return this.s.setpoint ?? serverSetpoint(t);
   }
 
@@ -238,7 +259,7 @@ export class ClimateController {
     if (!t || !this.canStep(t) || setpointKind(t) !== 'range') return;
     const cur = this.shown(t);
     if (!cur || cur.kind !== 'range') return;
-    const next = stepRange(cur.low, cur.high, end, dir, t);
+    const next = stepRange(cur.low, cur.high, end, dir, t, this.unit);
     this.edit({ kind: 'range', ...next });
   }
 

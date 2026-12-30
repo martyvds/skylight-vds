@@ -65,6 +65,7 @@ describe('statusBrightnessPct (tablet brightness for the Settings slider)', () =
   });
 
   it('is null when nothing usable is reported', () => {
+    expect(statusBrightnessPct('sensor.tablet_status', st('sensor.tablet_status', 'online', { screen_brightness: 50 }))).toBe(50);
     expect(statusBrightnessPct('sensor.x', null)).toBeNull();
     expect(statusBrightnessPct('sensor.tablet_brightness', st('sensor.tablet_brightness', 'unavailable'))).toBeNull();
     expect(statusBrightnessPct('sensor.battery', st('sensor.battery', '55', { unit_of_measurement: 'V' }))).toBeNull();
@@ -161,14 +162,14 @@ describe('POST /api/settings/test', () => {
     expect(ha.callService).toHaveBeenCalledWith('rest_command', 'kitchen_brightness', { value: 255 });
   });
 
-  it('screen cycle with no saved brightness: off, wait, on, and leaves the brightness alone', async () => {
+  it('screen cycle with no saved brightness: off, wait, on, then the default brightness', async () => {
     const { app, ha, sleep } = setup();
     const res = await request(app).post('/api/settings/test?screen=kitchen').send({ action: 'screen_cycle' }).expect(202);
     expect(res.body).toMatchObject({ ok: true, action: 'screen_cycle', offSeconds: 10 });
-    await vi.waitFor(() => expect(ha.callService).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(ha.callService).toHaveBeenCalledTimes(3));
     expect(sleep).toHaveBeenCalledWith(10_000);
     await new Promise((r) => setTimeout(r, 20));
-    expect(ha.callService.mock.calls.map((c) => (c as unknown[])[1])).toEqual(['kitchen_screen_off', 'kitchen_screen_on']);
+    expect(ha.callService.mock.calls.map((c) => (c as unknown[])[1])).toEqual(['kitchen_screen_off', 'kitchen_screen_on', 'kitchen_brightness']);
   });
 
   it('screen cycle restores a saved (or explicitly sent) brightness after screen on', async () => {

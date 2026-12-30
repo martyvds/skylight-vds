@@ -324,6 +324,9 @@ export function validateClimateCall(
   if (lo === undefined || hi === undefined) return fail(400, 'target_temp_low and target_temp_high must be sent together');
   if (!t.supports_range) return fail(400, 'this thermostat has no low / high setpoints');
   if (!inRange(lo) || !inRange(hi)) return fail(400, `setpoints must be between ${t.min_temp} and ${t.max_temp}`);
-  if (lo > hi) return fail(400, 'target_temp_low must be <= target_temp_high');
+  const gap = /c/i.test(opts.unit) ? 1 : 2;
+  if (Number((hi - lo).toFixed(3)) < gap) {
+    return fail(400, `target_temp_high must be at least ${gap}${opts.unit} above target_temp_low`);
+  }
   return { ok: true, service: 'set_temperature', data: { entity_id, target_temp_low: lo, target_temp_high: hi } };
 }

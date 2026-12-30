@@ -275,7 +275,12 @@ describe('validateClimateCall', () => {
       ok: true,
       data: { entity_id: 'climate.home', target_temp_low: 65, target_temp_high: 75 },
     });
-    expect(ok({ service: 'set_temperature', target_temp_low: 70, target_temp_high: 70 }, s).ok).toBe(true);
+    expect(ok({ service: 'set_temperature', target_temp_low: 70, target_temp_high: 72 }, s).ok).toBe(true);
+    expect(ok({ service: 'set_temperature', target_temp_low: 70, target_temp_high: 71 }, s)).toMatchObject({ ok: false, status: 400 });
+    expect(ok({ service: 'set_temperature', target_temp_low: 70, target_temp_high: 70 }, s)).toMatchObject({ ok: false, status: 400 });
+    expect(
+      validateClimateCall({ service: 'set_temperature', target_temp_low: 20, target_temp_high: 20.5 }, { card, controls: true, state: s, unit: '°C' }),
+    ).toMatchObject({ ok: false, status: 400 });
     expect(ok({ service: 'set_temperature', target_temp_low: 76, target_temp_high: 75 }, s)).toMatchObject({ ok: false, status: 400 });
     expect(ok({ service: 'set_temperature', target_temp_low: 65 }, s)).toMatchObject({ ok: false, status: 400 });
     expect(ok({ service: 'set_temperature', temperature: 70, target_temp_low: 65, target_temp_high: 75 }, s)).toMatchObject({ ok: false, status: 400 });
