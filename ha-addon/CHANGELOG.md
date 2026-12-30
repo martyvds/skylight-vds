@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.1.10
+
+### Added
+
+- **Settings tab** (gear icon, last in the rail). Per screen: brightness,
+  screensaver photo interval and idle time (override the add-on options,
+  live), night dim level with start / end times, and a nightly screen-off /
+  morning screen-on schedule with test buttons. Settings are saved in
+  `/data/settings.json`.
+- **`screens` option.** List your wall tablets with their brightness and
+  screen on/off services (e.g. `rest_command`s that call FreeKiosk; keep the
+  kiosk API key in the rest_command, not in the add-on). Each tablet opens
+  the dashboard with `?screen=<id>`. The add-on runs the schedule itself, so
+  it works with no browser open.
+- **Package detected pill.** Set `package_entity`, preferably to a persistent
+  `input_boolean.*` helper (or a `switch.*`), to show a pulsing red
+  "Package detected" pill while it is on. Tapping turns the helper off.
+  `binary_sensor.*` is dismissed locally until its state changes. As a secondary
+  mode, `event.*` uses `package_alert_hours` (default 0, until tapped) and
+  `package_event_types`.
+
 ## 0.1.9
 
 ### Fixed

@@ -1,5 +1,5 @@
 import { wsUrl } from './url';
-import type { HaState, LiveMessage } from './types';
+import type { HaState, LiveMessage, PackageStatus, SettingsMessage } from './types';
 
 export type LiveStatus = 'connecting' | 'open' | 'closed';
 
@@ -7,6 +7,8 @@ type StatusListener = (s: LiveStatus) => void;
 type StateListener = (entityId: string, state: HaState | null) => void;
 /** `seq` is 1 for the first snapshot of this page load, 2+ after reconnects. */
 type SnapshotListener = (states: Record<string, HaState>, seq: number) => void;
+type SettingsListener = (msg: SettingsMessage) => void;
+type PackageListener = (status: PackageStatus) => void;
 
 /**
  * Browser WebSocket client for the BFF /ws endpoint with exponential
@@ -23,6 +25,11 @@ export class LiveClient {
   private statusListeners = new Set<StatusListener>();
   private stateListeners = new Set<StateListener>();
   private snapshotListeners = new Set<SnapshotListener>();
+  private settingsListeners = new Set<SettingsListener>();
+  private packageListeners = new Set<PackageListener>();
+  /** Last settings message per screen and the last package status (for late subscribers). */
+  private settings = new Map<string, SettingsMessage>();
+  private pkg: PackageStatus | null = null;
   /** Last known state per streamed entity (snapshot + state events). */
   private states = new Map<string, HaState>();
 
@@ -63,7 +70,33 @@ export class LiveClient {
       if (msg.state) this.states.set(msg.entityId, msg.state);
       else this.states.delete(msg.entityId);
       this.stateListeners.forEach((l) => l(msg.entityId, msg.state));
+    } else if (msg.type === 'settings') {
+      this.settings.set(msg.screen, msg);
+      this.settingsListeners.forEach((l) => l(msg));
+    } else if (msg.type === 'package') {
+      const { type: _t, ...status } = msg;
+      this.pkg = status;
+      this.packageListeners.forEach((l) => l(status));
     }
+  }
+
+  /** Last settings message received for a screen (null = none yet). */
+  getSettings(screen: string): SettingsMessage | null {
+    return this.settings.get(screen) ?? null;
+  }
+
+  getPackage(): PackageStatus | null {
+    return this.pkg;
+  }
+
+  onSettings(l: SettingsListener): () => void {
+    this.settingsListeners.add(l);
+    return () => this.settingsListeners.delete(l);
+  }
+
+  onPackage(l: PackageListener): () => void {
+    this.packageListeners.add(l);
+    return () => this.packageListeners.delete(l);
   }
 
   onStatus(l: StatusListener): () => void {

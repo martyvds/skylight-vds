@@ -59,6 +59,79 @@ export interface UiConfig {
   screensaver?: ScreensaverSettings;
   /** 3D tab model status (publicHouse3d; no paths). Optional for older cached payloads. */
   house3d?: { configured: boolean; available: boolean; demo: boolean };
+  /** Configured screens incl. the implicit "default" one (no service strings). Optional for older cached payloads. */
+  screens?: ScreenInfo[];
+  /** A package entity is configured (GET /api/package). Optional for older cached payloads. */
+  packageConfigured?: boolean;
+}
+
+/* ------------------------------ per-screen settings ------------------------------ */
+
+export interface ScreenInfo {
+  id: string;
+  label: string;
+}
+
+/** Saved per-screen settings (apps/server/src/settings/store.ts ScreenSettings); null = not overridden. */
+export interface ScreenSettings {
+  brightness: number | null;
+  screensaverIntervalSeconds: number | null;
+  screensaverIdleMinutes: number | null;
+  dimLevel: number | null;
+  dimStart: string | null;
+  dimEnd: string | null;
+  screenOffEnabled: boolean;
+  screenOffTime: string;
+  screenOnEnabled: boolean;
+  screenOnTime: string;
+}
+
+/** Effective values (apps/server/src/settings/schedule.ts EffectiveSettings). */
+export interface EffectiveScreenSettings {
+  brightness: number;
+  screensaverIntervalSeconds: number;
+  screensaverIdleMinutes: number;
+  /** null = no scheduled dimming. */
+  dimLevel: number | null;
+  dimStart: string;
+  dimEnd: string;
+  screenOffEnabled: boolean;
+  screenOffTime: string;
+  screenOnEnabled: boolean;
+  screenOnTime: string;
+}
+
+export interface ScreenCapabilities {
+  brightness: boolean;
+  screenOn: boolean;
+  screenOff: boolean;
+  status: boolean;
+}
+
+/** GET / PUT /api/settings?screen=<id> (apps/server/src/settings/routes.ts SettingsResponse). */
+export interface SettingsData {
+  demo: boolean;
+  screen: string;
+  label: string;
+  screens: ScreenInfo[];
+  settings: ScreenSettings;
+  defaults: EffectiveScreenSettings;
+  effective: EffectiveScreenSettings;
+  capabilities: ScreenCapabilities;
+  /** Read-only status_entity state (present when configured). */
+  status?: { entity_id: string; state: string | null; brightness: number | null } | null;
+  updatedAt: string | null;
+  applyError?: string;
+}
+
+export type SettingsPatch = Partial<ScreenSettings>;
+
+/** GET /api/package and the /ws `package` message (apps/server/src/package.ts PackageStatus). */
+export interface PackageStatus {
+  configured: boolean;
+  active: boolean;
+  detectedAt: string | null;
+  eventType: string | null;
 }
 
 /** One configured printer (PrinterEntity in apps/server/src/config.ts); null = not configured. */
@@ -153,7 +226,7 @@ export interface DailyWeather {
   source: ForecastType;
 }
 
-export type ViewId = 'home' | 'calendar' | 'chores' | 'cameras' | 'photos' | 'controls' | 'floorplan';
+export type ViewId = 'home' | 'calendar' | 'chores' | 'cameras' | 'photos' | 'controls' | 'floorplan' | 'settings';
 
 export interface WeatherData {
   demo: boolean;
@@ -334,4 +407,14 @@ export interface HaState {
 export type LiveMessage =
   | { type: 'snapshot'; demo: boolean; haConnected: boolean; states: Record<string, HaState> }
   | { type: 'state'; entityId: string; state: HaState | null }
-  | { type: 'pong' };
+  | { type: 'pong' }
+  /** Screensaver timing of one screen changed (apps/server/src/broadcast.ts). */
+  | {
+      type: 'settings';
+      screen: string;
+      effective: { screensaverIntervalSeconds: number; screensaverIdleMinutes: number };
+      updatedAt: string | null;
+    }
+  | ({ type: 'package' } & PackageStatus);
+
+export type SettingsMessage = Extract<LiveMessage, { type: 'settings' }>;

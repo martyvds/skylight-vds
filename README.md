@@ -97,6 +97,8 @@ List items use `entity_id` (the legacy `entity` key still works as an alias).
 | `screensaver_interval_seconds` | seconds per photo (default 15) |
 | `screensaver_quiet_start`, `screensaver_quiet_end`, `screensaver_quiet_mode` | quiet hours (default 22:00–06:00, may wrap midnight): `clock` = dimmed clock only (default), `dim` = dimmed photos, `off` |
 | `house3d_path` | 3D tab: absolute path of a self-contained three.js HTML model inside `/share` or the HA config folder (`/homeassistant`, `/config`), e.g. `/share/skylight/house.html` (default empty). Never sent to the browser |
+| `screens` | wall tablets for the Settings tab and the server-side schedule: `{ id, label, brightness_service?, brightness_key? (default value), brightness_max? (default 100), screen_on_service?, screen_off_service?, status_entity? }` (default `[]`; a `default` screen always exists). See below |
+| `package_entity`, `package_alert_hours`, `package_event_types` | Package detected pill: preferably a persistent `input_boolean.*` helper (also `switch.*` or `binary_sensor.*`); secondary mode `event.*`, with hours a detection stays shown (default 0 = until tapped) and allowed `event_type` values (default `[]` = any) |
 | `house3d_lights_entity` | 3D tab: any on/off entity mirrored onto the model's Lights toggle (`#lit` or `[data-lights-toggle]`, state in `aria-pressed`). Read-only (default empty) |
 
 Environment: `HA_URL`, `HA_TOKEN`, `CONFIG_PATH`, `PORT` (8099), `WEB_DIST`,
@@ -106,7 +108,9 @@ Environment: `HA_URL`, `HA_TOKEN`, `CONFIG_PATH`, `PORT` (8099), `WEB_DIST`,
 (comma-separated, default `/share,/homeassistant,/config`),
 `HOUSE3D_DISABLE_DEMO=1` (no stand-in model in demo mode),
 `SCREENSAVER_CACHE_DIR` (resized photo cache; default `/data/screensaver-cache`
-in the add-on, else the OS temp dir).
+in the add-on, else the OS temp dir), `SETTINGS_PATH` (Settings tab store;
+default `/data/settings.json` in the add-on, else the OS temp dir), `TZ`
+(schedule time zone when HA doesn't report one).
 
 ### Photo screensaver and Photos tab
 
@@ -118,6 +122,155 @@ the **Photos** tab has a thumbnail grid, a full-screen viewer and **Play
 slideshow**. Without an album the idle screensaver is off, the helper shows a
 clock, and demo mode uses generated placeholder images. Details:
 [docs/architecture.md](docs/architecture.md#photo-screensaver).
+
+### Settings tab, screens and schedule (0.1.10)
+
+The **Settings** tab (gear icon, last in the rail, above Dim) edits settings
+**per screen**: screen brightness (applied live), screensaver photo interval
+and idle minutes (they override `screensaver_interval_seconds` /
+`screensaver_idle_minutes` for that screen, with **Reset to default**, and
+apply live over the WebSocket), a night **dim level** with dim start / end
+(default: the screensaver quiet hours), and a nightly **screen off** / morning
+**screen on** time, each with its own toggle. Settings is local to the tablet
+and is never written to the `active_view` helper.
+
+List your tablets in `screens`. Each kiosk opens the dashboard with
+`?screen=<id>` in its start URL, for example
+`http://homeassistant.local:8099/?screen=kitchen`. The id is saved in the
+browser's localStorage (`skylight-dashboard:screen`), so later reloads
+without the parameter keep it. Without a parameter or saved id the screen is
+`default`. An id that is not in `screens` also falls back to `default`,
+which always exists even if you don't list it.
+
+```yaml
+screens:
+  - id: kitchen
+    label: Kitchen
+    brightness_service: rest_command.kitchen_brightness
+    brightness_key: value          # FreeKiosk rest_commands use "value", NOT "brightness"
+    brightness_max: 100            # the 0-100 slider is scaled to 0..brightness_max
+    screen_on_service: rest_command.kitchen_screen_on
+    screen_off_service: rest_command.kitchen_screen_off
+    status_entity: sensor.kitchen_tablet_brightness   # optional, shown read-only
+  - id: hallway
+    label: Hallway
+    brightness_service: rest_command.hallway_brightness
+    brightness_key: value
+    screen_on_service: rest_command.hallway_screen_on
+    screen_off_service: rest_command.hallway_screen_off
+```
+
+- **Services.** `button.<x>` is pressed, `switch.<x>` is turned on,
+  `number.<x>` gets `set_value` with `{ entity_id, value }`, and anything else
+  is called as `domain.service` (e.g. a `rest_command`) with
+  `{ <brightness_key>: <scaled value> }` for brightness and no data for
+  on / off. Strings must match `^[a-z_]+\.[a-z0-9_]+$`; invalid ones are
+  logged at startup and treated as not configured. Only the add-on server calls
+  them, through the Home Assistant API (`/core/api/services/<domain>/<service>`
+  under the Supervisor). The browser only learns *whether* each service exists.
+- **API keys.** Kiosk API keys (e.g. FreeKiosk's) belong in the HA
+  `rest_command` definitions (or `secrets.yaml`), never in the add-on options
+  or the browser.
+- **No services?** That screen's hardware controls are disabled and Settings
+  says **Not connected to this tablet yet**. Screensaver timing still works.
+- **Brightness** turns off the tablet's auto-brightness. That is expected.
+- **Morning on** calls `screen_on_service`, then sets the brightness (the
+  saved one, default 100, or the dim level when inside the dim window). A
+  screen turned off by zeroing its brightness stays dark after a screen-on
+  call alone. **Night off** calls `screen_off_service`. The **Screen off for
+  10s, then on** test runs off, waits 10 s, then the same on sequence.
+- **Schedule.** The add-on runs the schedule itself, so it works with no
+  browser open. It checks every minute in the Home Assistant time zone (else
+  `TZ`, else the system zone). Windows may cross midnight (e.g. off 23:00, on
+  06:30). Fired minutes are saved, so a restart within the same minute does
+  not fire again. On startup each screen is brought to the state the schedule
+  implies: off inside the off window, otherwise on (when morning-on is enabled),
+  plus the dim or normal brightness when a dim level or saved brightness exists.
+  **Off wins:** if screen-off and dimming fall in the same minute, or a dim edge
+  falls while the screen is scheduled off, no brightness is sent, because
+  setting a brightness can light the screen again. Dimming runs only when a dim
+  level is set. The **Dim** button in the rail still toggles the `night_dim`
+  helper overlay exactly as before.
+- **Persistence.** Settings, the scheduler's last-fired markers and the
+  package pill markers are saved in `/data/settings.json` (`SETTINGS_PATH`
+  overrides it; when `/data` isn't writable the OS temp dir is used). Writes
+  are atomic (temp file, fsync, rename). A corrupt file is logged and replaced
+  by defaults.
+
+### Package detected pill (0.1.10)
+
+Set `package_entity` to show a gently pulsing red **Package detected** pill in
+the header (static with reduced motion or perf mode), also on the
+screensaver. The recommended setup is a persistent Home Assistant
+`input_boolean` helper: Home Assistant owns the state, and the dashboard
+follows it.
+
+```yaml
+package_entity: input_boolean.package_waiting   # or switch.*, binary_sensor.*, or event.*
+```
+
+- **`input_boolean.*` / `switch.*`**: the pill shows while the entity is `on` and
+  hides when it is `off`, for example when an automation clears it after the
+  package is picked up. Tapping the pill calls `input_boolean.turn_off` (or
+  `switch.turn_off`) through the dashboard server; the pill hides on every
+  screen once the state goes `off`. If Home Assistant fails, the pill stays.
+  `package_alert_hours` and `package_event_types` do not affect these entities.
+- **`binary_sensor.*`**: the pill shows while it is `on`. Tapping dismisses it
+  locally on the dashboard until the sensor's state changes again; nothing is
+  written to Home Assistant.
+- `unknown` / `unavailable` / invalid states never show the pill.
+
+#### Example Home Assistant automations
+
+Create a toggle helper named Package waiting
+(`input_boolean.package_waiting`), or define `input_boolean` in
+configuration. Add these two automations to `automations.yaml`, replacing
+the entity names with your own. The first turns the flag on when a package is
+detected; the second clears it when the front door is unlocked.
+
+```yaml
+- alias: Package detected
+  triggers:
+    - trigger: state
+      entity_id: event.front_door_package
+  conditions:
+    - condition: template
+      value_template: "{{ trigger.to_state is not none and trigger.to_state.attributes.get('event_type') == 'detected' }}"
+  actions:
+    - action: input_boolean.turn_on
+      target:
+        entity_id: input_boolean.package_waiting
+
+- alias: Package picked up
+  triggers:
+    - trigger: state
+      entity_id: lock.front_door
+      to: unlocked
+  actions:
+    - action: input_boolean.turn_off
+      target:
+        entity_id: input_boolean.package_waiting
+```
+
+Adjust the event type if your package sensor reports a different one.
+
+#### Secondary mode: event entities
+
+Instead of a helper, `package_entity` can point directly at an `event.*` entity,
+whose state is the time of the last detection (it never clears by itself).
+
+```yaml
+package_entity: event.front_door_package
+package_alert_hours: 0                     # 0 = until tapped; 1-168 expires after that many hours
+package_event_types: [detected]            # event.* only; [] = any event_type
+```
+
+In this mode the pill shows while that time is valid and newer than the last
+dismissal or expiry. `package_alert_hours` defaults to 0, meaning it stays until
+tapped; a positive number hides it after that many hours. Tapping dismisses it
+locally on every screen. When `package_event_types` is set, the `event_type`
+attribute must be listed. Dismissals and expiries are persisted, so reloads
+never re-flash an old detection.
 
 ## Kiosk
 

@@ -171,3 +171,51 @@ house3d_path: ""
 # Optional entity (light.*, switch.*, input_boolean.*, …) mirrored onto the
 # model's Lights toggle (#lit or [data-lights-toggle]); read-only.
 house3d_lights_entity: ""
+
+# --- Screens: Settings tab + server-side schedule (0.1.10) -------------------
+# One entry per wall tablet. Each kiosk browser says which screen it is with
+# ?screen=<id> in its start URL (e.g. http://homeassistant.local:8099/?screen=kitchen);
+# the id is remembered in the browser's localStorage, so later reloads
+# without the parameter keep it. No parameter and nothing saved = "default".
+# An id that is not listed here also falls back to "default" (always present,
+# even when not listed).
+#
+# *_service: "button.<x>" (press), "switch.<x>" (turn_on), "number.<x>"
+# (set_value with the brightness), or any "domain.service" such as a
+# rest_command. They are called only by the add-on server through the HA API;
+# the browser only learns whether each one exists. Invalid strings are logged
+# and ignored. Keep kiosk API keys (e.g. FreeKiosk) in the HA rest_command
+# definitions, never here.
+#
+# brightness_key: data key the brightness is sent under. FreeKiosk
+# rest_commands use "value" (the default), NOT "brightness".
+# brightness_max: the 0-100 slider is scaled to 0..brightness_max (default 100).
+# status_entity: optional, shown read-only in Settings (state + brightness attribute).
+screens:
+  - id: kitchen
+    label: Kitchen
+    brightness_service: rest_command.kitchen_brightness
+    brightness_key: value
+    brightness_max: 100
+    screen_on_service: rest_command.kitchen_screen_on
+    screen_off_service: rest_command.kitchen_screen_off
+    status_entity: sensor.kitchen_tablet_brightness
+  - id: hallway
+    label: Hallway
+    brightness_service: rest_command.hallway_brightness
+    brightness_key: value
+    screen_on_service: rest_command.hallway_screen_on
+    screen_off_service: rest_command.hallway_screen_off
+
+# --- Package detected pill (0.1.10) -----------------------------------------
+# Recommended: a persistent input_boolean.* helper owned by Home Assistant.
+# Show the red pill while on, hide it when off (e.g. when the package is picked
+# up). A tap turns the input_boolean (or switch.*) off. A binary_sensor.* is
+# dismissed locally until its state changes. See the README for example
+# automations.
+package_entity: ""            # e.g. input_boolean.package_waiting
+# Secondary mode: set package_entity to an event.* entity (state = ISO time of
+# the last detection, attribute event_type), e.g. event.front_door_package.
+# The two options below apply to event.* only.
+package_alert_hours: 0        # event.* only; 0 = until tapped; 1-168 expires after that many hours
+package_event_types: []       # event.* only; empty = any event_type, e.g. [package_detected]

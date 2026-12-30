@@ -154,7 +154,12 @@ dropped and retried.
 | `GET /api/printers/:index/image` | printer thumbnail: `camera.*` snapshot or the `entity_picture` of an `image.*` entity (same fetch rules as avatars; raster only) |
 | `GET /api/controls` | `scenes`, `lights`, `fans`, `media_players`, `climate`, `covers`, `locks`, `obstruction_sensors` |
 | `POST /api/ha/service` | allowlisted service proxy (see Security) |
-| `WS /ws` | `snapshot` then `state` messages, configured entities only |
+| `GET /api/settings?screen=<id>` | per-screen settings: `{ screen, label, screens [{ id, label }], settings, defaults, effective, capabilities { brightness, screenOn, screenOff, status }, status?, updatedAt }`. No `screen` = `default`; unknown screen `404`. Never service strings. See [Settings tab](#settings-tab-screens-and-schedule-0110) |
+| `PUT /api/settings?screen=<id>` | partial update (null = reset an override), zod-validated (`400`), persisted, broadcast as a `settings` message; a saved `brightness` is applied when the screen has a brightness service (`applyError` on failure) |
+| `POST /api/settings/test?screen=<id>` | `{ action: "brightness" \| "screen_cycle", brightness? }`: `409` when the service isn't configured for that screen, `429` within 3 s of the last test or while a cycle runs; `screen_cycle` answers `202` and runs off → 10 s → on in the background |
+| `GET /api/package` | `{ configured, active, detectedAt, eventType }` (see [Package pill](#package-detected-pill-0110)) |
+| `POST /api/package/dismiss` (also `PUT`) | dismiss for every screen; turns off an `input_boolean.*` / `switch.*` in HA, otherwise persists a local dismissal; `404` without `package_entity`, `502` when HA fails |
+| `WS /ws` | `snapshot` then `state` messages, configured entities only; plus `settings` (per screen: effective screensaver timing) and `package` messages, sent on connect and on change |
 | `GET /*` | built web app with SPA fallback (`WEB_DIST`) |
 
 ### Frontend
@@ -171,10 +176,11 @@ dropped and retried.
   | Photos | `PhotosView` (album grid, viewer, Play slideshow; local only) | n/a |
   | Controls | `ControlsView` (scenes, climate, lights, fans, garage, locks, media) | `Controls` |
   | 3D | `FloorplanView` (house3d iframe, local only) | n/a |
+  | Settings | `SettingsView` (per-screen brightness, screensaver timing, dimming, schedule; local only, always last) | n/a |
 
-  Seven labeled tabs don't fit beside the clock in a 1280px header, so they live
+  Eight labeled tabs don't fit beside the clock in a 1280px header, so they live
   in an 84px vertical rail (`components/TabRail.tsx`, 64px-tall tabs) with
-  the night-dim toggle at the bottom (7 × 64 + gaps + Dim ≈ 620 of 720 px).
+  the night-dim toggle at the bottom (8 × 64 + gaps + Dim = 644 of 720 px).
 - **Helpers** (`src/lib/helpers.tsx`) load from `/api/helpers` and refetch
   when a helper entity changes on `/ws`:
   - `dinner_tonight` / `family_note` show as header chips, hidden when unset,
@@ -568,10 +574,95 @@ other one is tried, so either link works for either kind of album.
   path over the socket) and forwards only configured entities' `state_changed` events: every
   category above plus the helper entities (and, with `calendars_auto`, the
   discovered non-excluded `calendar.*` entities, which are read-only).
+- **Screen services** (`screens[].*_service`) are called only by the server,
+  only for the screen named in the request or schedule, and never appear in
+  any response or log line; the browser gets capability booleans.
+  `status_entity` and `package_entity` are not in the generic service
+  allowlist. The dedicated package dismiss route can only turn off the
+  configured `input_boolean.*` or `switch.*` package entity.
 - **Direct port 8099** has no authentication by design, because the kiosk can't
   log in to HA. Keep it on a trusted LAN, or disable it and use ingress.
 - Public repo hygiene: no tokens, private IPs, MAC addresses or personal
   names in tracked files (CI runs an IP/MAC grep).
+
+## Settings tab, screens and schedule (0.1.10)
+
+Server modules in `apps/server/src/settings/`:
+
+- `services.ts`: parses the `screens[].*_service` strings
+  (`^[a-z_]+\.[a-z0-9_]+$`): `button.*` → `button.press { entity_id }`,
+  `switch.*` → `switch.turn_on { entity_id }`, `number.*` →
+  `number.set_value { entity_id, value }`, anything else is
+  `domain.service` with the data (Supervisor path
+  `/core/api/services/<domain>/<service>`; called through `ha.callService`).
+  Brightness 0-100 is scaled by `brightness_max` and sent under
+  `brightness_key` (default `value`, what FreeKiosk rest_commands expect).
+  Invalid strings warn at config load (`[config] screens[i] …`) and count as
+  unconfigured. Kiosk API keys stay in HA `rest_command`s.
+- `store.ts`: `SettingsStore` over `/data/settings.json` (`SETTINGS_PATH`
+  overrides; OS temp dir when `/data` isn't writable). One file holds
+  `screens` (per-screen records; null = not overridden), `scheduler.lastFired`
+  (`"<screen>:<action>" → "YYYY-MM-DD HH:MM"`) and `package` (`lastSeen`,
+  `dismissedAt`, `expiredAt`). Zod-validated on load; invalid records are
+  dropped individually; a corrupt file is logged and replaced by defaults.
+  Writes: temp file in the same directory, fsync, rename, fsync the dir.
+- `schedule.ts` (pure, injected clock): `inWindow` (wraps midnight; start ==
+  end = never), `localMinute` (`Intl.DateTimeFormat` with `timeZone`,
+  `hourCycle: 'h23'`), `eventsAt`, `reconcileTarget`, `targetBrightness`,
+  effective values (`defaultsFor`: brightness 100, the screensaver options,
+  dim window = quiet hours, no dim level).
+- `actions.ts`: `ScreenActions`. Morning on = `screen_on_service`, then the
+  brightness (a screen turned off by zeroing its brightness stays dark
+  otherwise). Night off = `screen_off_service`. Test cycle = off, 10 s, on.
+  Demo mode logs `[screens] (demo) <id>: <action>` and never calls HA. Logs
+  carry the screen id and action only.
+- `scheduler.ts`: ticks every 20 s; each `<screen>:<action>` fires at most
+  once per local minute thanks to the persisted markers (also across
+  restarts). Time zone: HA `/api/config` `time_zone`, else `TZ`, else the
+  system zone (cached for an hour). Startup reconciliation: inside the off
+  window ([off time, on time), using the on time even when morning-on is
+  disabled, so a noon restart never turns a screen off) → off; else, when
+  morning-on is enabled → the morning sequence; else, when a dim level or a
+  saved brightness exists → the dim or normal brightness. Screens without any
+  service are skipped.
+- **Off wins.** At the off minute only `screen_off` fires; dim / undim edges
+  inside the off window are dropped, since a brightness call can light the
+  screen again. A `screen_on` that coincides with a dim edge sets the right
+  level itself (dim level inside the dim window, else the saved brightness).
+  Equal off and on times form no window and fire nothing.
+
+Browser: `lib/screen.ts` resolves the screen id (`?screen=` → saved to
+localStorage `skylight-dashboard:screen` → `default`; ids not in
+`config.screens` fall back to `default`). `lib/screenSettings.tsx` fetches
+`api/settings?screen=<id>` and applies `settings` messages from `/ws` for the
+same id; `ScreensaverProvider` uses those effective interval / idle values
+instead of the add-on options. `views/SettingsView.tsx` edits any screen
+(debounced PUTs, sliders save on release) and only enables hardware controls
+whose capability is true.
+
+## Package detected pill (0.1.10)
+
+`apps/server/src/package.ts`: `evaluatePackage` (pure) and `PackageMonitor`
+(subscribes to the entity via `ha.onStateChange`, re-checks event expiry every
+minute, persists markers, publishes `package` messages).
+
+- `input_boolean.*` / `switch.*` (primary mode): HA owns the state. Active only
+  while `on`, regardless of local dismissal or expiry markers. A tap calls
+  `<domain>.turn_off` for the configured entity; the request body cannot choose
+  another entity. The pill hides when the HA state is `off`.
+- `binary_sensor.*`: active while `on` and not dismissed since `last_changed`.
+  A tap persists a local dismissal and calls no HA service.
+- `event.*` (secondary mode): active when the state is an ISO timestamp, newer than
+  `dismissedAt` and `expiredAt`, within `package_alert_hours` when that is greater than 0 (0 = until tapped), and
+  (when `package_event_types` is non-empty) `event_type` is listed. A
+  detection that ages out is persisted as `expiredAt` so it never comes back.
+- `unknown` / `unavailable` / invalid: inactive.
+
+The header shows a red pill with a gentle opacity pulse on a pseudo-element
+(static with `prefers-reduced-motion` or `.perf`); the screensaver shows a
+non-interactive copy. A tap calls `POST /api/package/dismiss` (`PUT` remains
+supported) and waits for the resulting state. Demo mode seeds
+`input_boolean.package_waiting` as `on`.
 
 ## 3D house tab (0.1.7)
 

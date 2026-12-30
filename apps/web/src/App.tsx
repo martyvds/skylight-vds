@@ -6,6 +6,8 @@ import { TabRail } from './components/TabRail';
 import { CalendarFilterProvider } from './lib/calendarFilter';
 import { demoConfig } from './lib/demo';
 import { HelpersProvider, useHelpers } from './lib/helpers';
+import { PackageProvider } from './lib/package';
+import { ScreenSettingsProvider } from './lib/screenSettings';
 import type { UiConfig, ViewId } from './lib/types';
 import { queryFlag } from './lib/url';
 import { useResource } from './lib/useResource';
@@ -50,9 +52,13 @@ export function App() {
   return (
     <HelpersProvider config={config}>
       <CalendarFilterProvider>
-        <ScreensaverProvider config={config}>
-          <Shell config={config} perf={perf} />
-        </ScreensaverProvider>
+        <ScreenSettingsProvider config={config}>
+          <PackageProvider config={config}>
+            <ScreensaverProvider config={config}>
+              <Shell config={config} perf={perf} />
+            </ScreensaverProvider>
+          </PackageProvider>
+        </ScreenSettingsProvider>
       </CalendarFilterProvider>
     </HelpersProvider>
   );

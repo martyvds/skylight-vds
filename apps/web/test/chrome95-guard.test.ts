@@ -26,6 +26,9 @@ const FORBIDDEN: Array<[RegExp, string]> = [
   [/@container|container-type/, 'container queries (Chrome 105)'],
   [/@property/, '@property (Chrome 85 ok, but avoided with Tailwind v4 patterns)'],
   [/\bdvh\b|\bsvh\b|\blvh\b/, 'dynamic viewport units (Chrome 108)'],
+  [/\.at\(/, 'Array.prototype.at (Chrome 92, but avoided for older WebViews)'],
+  [/Object\.hasOwn\(/, 'Object.hasOwn (Chrome 93, but avoided for older WebViews)'],
+  [/light-dark\(/, 'light-dark() (Chrome 123)'],
 ];
 
 describe('Chrome 95 compatibility guard', () => {

@@ -86,15 +86,17 @@ describe('ha-addon/config.yaml', () => {
     for (const [k, v] of Object.entries(addon.schema)) {
       if (k === 'calendars_exclude') continue; // a plain list of entity ids
       if (k === 'printers') continue; // label + *_entity fields (below)
+      if (k === 'screens') continue; // id + label + services (below)
+      if (k === 'package_event_types') continue; // a plain list of strings
       if (Array.isArray(v)) expect((v[0] as Record<string, string>).entity_id, k).toBe('str');
     }
     expect(addon.schema.calendars_exclude).toEqual(['str']);
   });
 
-  it('is version 0.1.9 with matching changelog entries and package versions', () => {
-    expect(addon.version).toBe('0.1.9');
+  it('is version 0.1.10 with matching changelog entries and package versions', () => {
+    expect(addon.version).toBe('0.1.10');
     for (const f of ['ha-addon/CHANGELOG.md', 'CHANGELOG.md']) {
-      expect(fs.readFileSync(path.join(ROOT, f), 'utf8'), f).toMatch(/^## 0\.1\.9/m);
+      expect(fs.readFileSync(path.join(ROOT, f), 'utf8'), f).toMatch(/^## 0\.1\.10/m);
     }
     for (const f of ['package.json', 'apps/server/package.json', 'apps/web/package.json']) {
       expect(JSON.parse(fs.readFileSync(path.join(ROOT, f), 'utf8')).version, f).toBe(addon.version);
@@ -123,6 +125,31 @@ describe('ha-addon/config.yaml', () => {
     expect(addon.schema.locks_controls).toBe('bool');
     expect(normalizeConfig(addon.options).locks_controls).toBe(true);
     expect(normalizeConfig(example).locks_controls).toBe(true);
+  });
+
+  it('exposes screens and the package options (off by default)', () => {
+    expect(addon.options).toMatchObject({ screens: [], package_entity: '', package_alert_hours: 0, package_event_types: [] });
+    expect(addon.schema.screens).toEqual([
+      {
+        id: 'match(^[A-Za-z0-9_-]{1,40}$)',
+        label: 'str',
+        brightness_service: 'str?',
+        brightness_key: 'str?',
+        brightness_max: 'int(1,255)?',
+        screen_on_service: 'str?',
+        screen_off_service: 'str?',
+        status_entity: 'str?',
+      },
+    ]);
+    expect(addon.schema.package_alert_hours).toBe('int(0,168)');
+    expect(addon.schema.package_event_types).toEqual(['str']);
+    const c = normalizeConfig(addon.options);
+    expect(c.screens.map((s) => s.id)).toEqual(['default']);
+    expect(c.package).toEqual({ entity: null, alertHours: 0, eventTypes: [] });
+    const ex = normalizeConfig(example);
+    expect(ex.screens.map((s) => s.id)).toEqual(['kitchen', 'hallway', 'default']);
+    expect(ex.screens[0]!.brightnessKey).toBe('value');
+    expect(ex.warnings).toEqual([]);
   });
 
   it('exposes printers (empty by default; label + optional *_entity fields)', () => {

@@ -11,6 +11,12 @@ import { attachLiveSocket } from './ws.js';
 import { DiskCache, resolveCacheDir } from './screensaver/cache.js';
 import { ScreensaverService } from './screensaver/service.js';
 import { house3dWarning, resolveHouse3dSource } from './house3d/source.js';
+import { Broadcaster } from './broadcast.js';
+import { PackageMonitor } from './package.js';
+import { ScreenActions } from './settings/actions.js';
+import { settingsMessage } from './settings/routes.js';
+import { Scheduler } from './settings/scheduler.js';
+import { resolveSettingsPath, SettingsStore } from './settings/store.js';
 
 function defaultWebDist(): string | null {
   const here = path.dirname(fileURLToPath(import.meta.url));
@@ -33,6 +39,7 @@ async function main() {
   const ha = createHaClient(config);
   const ss = config.dashboard.screensaver;
   for (const w of ss.warnings) console.warn(`[config] ${w}`);
+  for (const w of config.dashboard.warnings) console.warn(`[config] ${w}`);
   const h3w = house3dWarning(config.house3d);
   if (h3w) console.warn(`[config] ${h3w}`);
   const screensaver = new ScreensaverService({
@@ -44,9 +51,30 @@ async function main() {
       : null,
   });
   screensaver.start();
-  const app = createApp({ config, ha, screensaver });
+
+  const d = config.dashboard;
+  const settingsStore = new SettingsStore({ path: resolveSettingsPath() });
+  const broadcaster = new Broadcaster();
+  const screenActions = new ScreenActions({ ha, demo: config.demo });
+  const packages = new PackageMonitor({
+    config: d.package,
+    ha,
+    store: settingsStore,
+    onChange: (st) => broadcaster.publish({ type: 'package', ...st }),
+  });
+  void packages.start();
+  const scheduler = new Scheduler({ dashboard: d, store: settingsStore, actions: screenActions, ha });
+  scheduler.start();
+
+  const app = createApp({ config, ha, screensaver, settingsStore, broadcaster, screenActions, packages });
   const server = http.createServer(app);
-  const live = attachLiveSocket(server, config, ha);
+  const live = attachLiveSocket(server, config, ha, {
+    broadcaster,
+    welcome: () => [
+      ...d.screens.map((s) => settingsMessage(d, settingsStore, s.id)),
+      { type: 'package', ...packages.status() },
+    ],
+  });
 
   server.on('error', (err: NodeJS.ErrnoException) => {
     console.error(
@@ -63,6 +91,7 @@ async function main() {
     console.log(`[server] HA mode: ${config.ha.mode}${config.demo ? ' (demo data)' : ''}`);
     console.log(`[server] web: ${config.webDist ?? 'not served (dev mode)'}`);
     console.log(`[server] screensaver photos: ${screensaver.source}`);
+    console.log(`[server] settings: ${settingsStore.path} (${d.screens.length} screen(s))`);
     const h3 = resolveHouse3dSource(config.house3d);
     console.log(`[server] 3D model: ${h3.demo ? 'demo stand-in' : h3.available ? 'configured' : (h3.reason ?? 'unavailable')}`);
   });
@@ -70,6 +99,8 @@ async function main() {
   const shutdown = () => {
     console.log('[server] shutting down');
     live.close();
+    scheduler.stop();
+    packages.stop();
     screensaver.stop();
     void ha.close();
     server.close(() => process.exit(0));

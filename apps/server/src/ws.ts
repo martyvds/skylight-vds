@@ -2,6 +2,7 @@ import type { Server } from 'node:http';
 import { WebSocketServer, WebSocket } from 'ws';
 import { liveEntityFilter, type RuntimeConfig } from './config.js';
 import type { HaClient, HaState } from './ha/types.js';
+import type { BroadcastMessage, Broadcaster } from './broadcast.js';
 
 export interface LiveMessageSnapshot {
   type: 'snapshot';
@@ -31,7 +32,14 @@ export function browserState(s: HaState | null): HaState | null {
  * forwards state_changed events for configured entities only (plus
  * auto-discovered calendars when calendars_auto is on).
  */
-export function attachLiveSocket(server: Server, config: RuntimeConfig, ha: HaClient) {
+export interface LiveSocketOptions {
+  /** Settings / package messages to forward to every browser. */
+  broadcaster?: Broadcaster;
+  /** Messages sent to a browser right after its snapshot (current settings, package status). */
+  welcome?: () => BroadcastMessage[] | Promise<BroadcastMessage[]>;
+}
+
+export function attachLiveSocket(server: Server, config: RuntimeConfig, ha: HaClient, opts: LiveSocketOptions = {}) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 4096 });
   const isAllowed = liveEntityFilter(config.dashboard);
 
@@ -64,6 +72,20 @@ export function attachLiveSocket(server: Server, config: RuntimeConfig, ha: HaCl
         ws.send(JSON.stringify({ type: 'snapshot', demo: config.demo, haConnected: false, states: {} }));
       }
     }
+    if (opts.welcome) {
+      try {
+        for (const m of await opts.welcome()) if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m));
+      } catch {
+        /* the browser falls back to GET /api/settings and /api/package */
+      }
+    }
+  });
+
+  const unsubscribeBroadcast = opts.broadcaster?.subscribe((msg) => {
+    const payload = JSON.stringify(msg);
+    for (const client of wss.clients) {
+      if (client.readyState === WebSocket.OPEN) client.send(payload);
+    }
   });
 
   const unsubscribe = ha.onStateChange((entityId, state) => {
@@ -91,6 +113,7 @@ export function attachLiveSocket(server: Server, config: RuntimeConfig, ha: HaCl
     close() {
       clearInterval(heartbeat);
       unsubscribe();
+      unsubscribeBroadcast?.();
       for (const c of wss.clients) c.terminate();
       wss.close();
     },

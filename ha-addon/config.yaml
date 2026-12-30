@@ -1,5 +1,5 @@
 name: Skylight Dashboard
-version: "0.1.9"
+version: "0.1.10"
 slug: skylight_dashboard
 description: Dark glassmorphism family dashboard (calendar, to-dos, weather, controls, photo screensaver) for wall tablets, powered by Home Assistant.
 url: https://github.com/<owner>/<repo>
@@ -128,6 +128,10 @@ options:
   screensaver_quiet_mode: clock
   house3d_path: ""
   house3d_lights_entity: ""
+  screens: []
+  package_entity: ""
+  package_alert_hours: 0
+  package_event_types: []
 schema:
   title: str
   perfMode: bool
@@ -214,3 +218,16 @@ schema:
   screensaver_quiet_mode: list(clock|dim|off)
   house3d_path: str?
   house3d_lights_entity: str?
+  screens:
+    - id: match(^[A-Za-z0-9_-]{1,40}$)
+      label: str
+      brightness_service: str?
+      brightness_key: str?
+      brightness_max: int(1,255)?
+      screen_on_service: str?
+      screen_off_service: str?
+      status_entity: str?
+  package_entity: str?
+  package_alert_hours: int(0,168)
+  package_event_types:
+    - str
