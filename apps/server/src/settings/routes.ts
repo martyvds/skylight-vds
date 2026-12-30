@@ -16,6 +16,42 @@ export interface ScreenStatus {
   state: string | null;
   /** Numeric `brightness` attribute when the entity has one. */
   brightness: number | null;
+  /** The tablet's current brightness as 0-100 (null = unknown). See statusBrightnessPct. */
+  brightnessPct: number | null;
+}
+
+const clampPct = (v: number) => Math.max(0, Math.min(100, Math.round(v)));
+
+/**
+ * The tablet's actual brightness (0-100) from its read-only status entity:
+ * - a `brightness` attribute: light.* uses HA's 0-255 scale; other domains
+ *   are scaled by the screen's brightness_max (100 = already a percentage);
+ * - else a numeric state of an entity that is clearly a brightness reading
+ *   (unit "%", or "brightness" in its entity id / friendly name), scaled by
+ *   brightness_max unless the unit is "%".
+ * null when nothing usable is reported.
+ */
+export function statusBrightnessPct(
+  entityId: string,
+  st: { state: string; attributes?: Record<string, unknown> } | null | undefined,
+  brightnessMax = 100,
+): number | null {
+  if (!st || st.state === 'unavailable' || st.state === 'unknown') return null;
+  const a = st.attributes ?? {};
+  const max = brightnessMax > 0 ? brightnessMax : 100;
+  const attr = a.brightness;
+  if (typeof attr === 'number' && Number.isFinite(attr)) {
+    if (entityId.startsWith('light.')) return clampPct((attr / 255) * 100);
+    return clampPct((attr / max) * 100);
+  }
+  if (entityId.startsWith('light.')) return st.state === 'off' ? 0 : null;
+  const unit = typeof a.unit_of_measurement === 'string' ? a.unit_of_measurement.trim() : '';
+  const name = typeof a.friendly_name === 'string' ? a.friendly_name : '';
+  const looksLikeBrightness = unit === '%' || /brightness/i.test(entityId) || /brightness/i.test(name);
+  if (!looksLikeBrightness || st.state.trim() === '') return null;
+  const v = Number(st.state);
+  if (!Number.isFinite(v)) return null;
+  return clampPct(unit === '%' ? v : (v / max) * 100);
 }
 
 /** GET/PUT /api/settings response. Never contains service strings. */
@@ -101,6 +137,7 @@ export function mountSettingsRoutes(app: Express, deps: SettingsRouteDeps): void
       entity_id: screen.statusEntity,
       state: st?.state ?? null,
       brightness: typeof b === 'number' && Number.isFinite(b) ? b : null,
+      brightnessPct: statusBrightnessPct(screen.statusEntity, st, screen.brightnessMax),
     };
   }
 
@@ -176,16 +213,19 @@ export function mountSettingsRoutes(app: Express, deps: SettingsRouteDeps): void
         return res.status(429).json({ error: 'a test is already running; try again in a moment' });
       }
       lastTest.set(screen.id, t);
-      const eff = effectiveSettings(store.get(screen.id), defaultsFor(d));
-      const brightness = parsed.data.brightness ?? eff.brightness;
+      const saved = store.get(screen.id);
       if (action === 'brightness') {
+        const brightness = parsed.data.brightness ?? effectiveSettings(saved, defaultsFor(d)).brightness;
         await actions.setBrightness(screen, brightness);
         return res.json({ ok: true, demo: deps.demo, action, brightness });
       }
+      // Screen-on after the cycle: an explicit / saved brightness only; never
+      // force the 100% default (the device keeps its own brightness).
+      const onBrightness = parsed.data.brightness ?? saved.brightness ?? null;
       // Runs ~10 s: answer right away, finish in the background.
       cycling.add(screen.id);
       void actions
-        .screenCycle(screen, brightness)
+        .screenCycle(screen, onBrightness)
         .catch((err) => log(`[screens] ${screen.id}: screen cycle failed: ${(err as Error).message}`))
         .finally(() => {
           cycling.delete(screen.id);

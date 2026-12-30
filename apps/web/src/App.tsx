@@ -6,6 +6,7 @@ import { TabRail } from './components/TabRail';
 import { CalendarFilterProvider } from './lib/calendarFilter';
 import { demoConfig } from './lib/demo';
 import { HelpersProvider, useHelpers } from './lib/helpers';
+import { NavigationProvider, nextRoute, type Route, type RouteState } from './lib/navigation';
 import { PackageProvider } from './lib/package';
 import { ScreenSettingsProvider } from './lib/screenSettings';
 import type { UiConfig, ViewId } from './lib/types';
@@ -89,6 +90,7 @@ function Shell({ config, perf }: { config: UiConfig; perf: boolean }) {
     const r = sync.current!.observe(helperView, live);
     if (r.switchTo) {
       setView(r.switchTo);
+      setRoute(null);
       persist(r.switchTo);
     }
     if (r.write) void selectActiveView(r.write);
@@ -96,11 +98,27 @@ function Shell({ config, perf }: { config: UiConfig; perf: boolean }) {
     // with every helper update and must not re-run the sync.
   }, [helperView, live]);
 
+  // Route state of the latest in-app navigation (e.g. Home To-do button →
+  // Chores with that list). Cleared by rail taps and helper-driven switches.
+  const [route, setRoute] = useState<Route | null>(null);
+  const lastNonce = useRef(0);
+
   const changeView = (v: ViewId) => {
     setView(v);
     persist(v);
     const option = sync.current!.select(v);
     if (option) void helpers.selectActiveView(option);
+  };
+  const tapTab = (v: ViewId) => {
+    setRoute(null);
+    changeView(v);
+  };
+  // Same path as a tab tap (so the active_view sync rules apply), plus route state.
+  const navigate = (v: ViewId, state: RouteState = {}) => {
+    const next = nextRoute(lastNonce.current, v, state);
+    lastNonce.current = next.nonce;
+    setRoute(next);
+    changeView(v);
   };
 
   const Active = (VIEWS.find((x) => x.id === view) ?? VIEWS[0]!).component;
@@ -110,7 +128,7 @@ function Shell({ config, perf }: { config: UiConfig; perf: boolean }) {
     <div className="flex h-full w-full">
       <TabRail
         value={view}
-        onChange={changeView}
+        onChange={tapTab}
         nightDim={helpers.values.night_dim}
         nightDimConfigured={helpers.entities.night_dim !== null}
         onToggleNightDim={() => void helpers.toggleNightDim()}
@@ -118,7 +136,9 @@ function Shell({ config, perf }: { config: UiConfig; perf: boolean }) {
       <div className="flex min-w-0 flex-1 flex-col">
         <Header title={config.title} demo={config.demo} perfMode={perf} config={config} />
         <main className="min-h-0 flex-1 pb-3 pl-2 pr-3">
-          <Active config={config} />
+          <NavigationProvider value={{ navigate, route }}>
+            <Active config={config} />
+          </NavigationProvider>
         </main>
       </div>
       <NightDimOverlay on={dim} />

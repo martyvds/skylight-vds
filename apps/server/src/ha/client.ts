@@ -142,7 +142,11 @@ export class RealHaClient implements HaClient {
 
   async getCoreConfig(): Promise<HaCoreConfig> {
     const cfg = (await (await this.rest('/config')).json()) as Record<string, unknown>;
-    return { time_zone: typeof cfg.time_zone === 'string' ? cfg.time_zone : undefined };
+    const units = cfg.unit_system && typeof cfg.unit_system === 'object' ? (cfg.unit_system as Record<string, unknown>) : {};
+    return {
+      time_zone: typeof cfg.time_zone === 'string' ? cfg.time_zone : undefined,
+      temperature_unit: typeof units.temperature === 'string' ? units.temperature : undefined,
+    };
   }
 
   async getCalendarEvents(entityId: string, start: Date, end: Date): Promise<HaCalendarEvent[]> {

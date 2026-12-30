@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.1.11
+
+### Added
+
+- **Climate Control card** on the Home view (between To-do and Print Farm):
+  thermostat with current temperature and humidity, setpoint - / +
+  (debounced), low / high steppers in heat/cool mode, mode chips, current
+  action and preset label, plus up to 6 room
+  temperature sensors with optional humidity. Configure it with the new
+  `climate_card` option and turn the buttons off with `climate_controls:
+  false`. Planned entities that aren't paired yet show "not connected" and
+  light up on their own later. The existing `climate` option is unchanged.
+
+### Changed
+
+- **Home To-do card** shows only the list buttons with their counts; a tap
+  opens that list on the Chores tab. Buttons wrap instead of scrolling.
+- **Settings:** with no saved brightness the slider starts at the tablet's
+  actual brightness (from `status_entity`). Morning screen-on, the screen
+  cycle test and the startup check no longer force 100% brightness when none
+  is saved.
+- The log shows `[scheduler] started (tz=…, screens=N)` at startup.
+
 ## 0.1.10
 
 ### Added

@@ -148,6 +148,22 @@ export function targetBrightness(minute: number, eff: EffectiveSettings, caps: C
 }
 
 /**
+ * Brightness to send with a screen-on (morning on, startup reconciliation,
+ * screen cycle test): the dim level inside the dim window, else the saved
+ * brightness, else null = leave the device's brightness alone (never force
+ * the 100% default).
+ */
+export function screenOnBrightness(
+  minute: number,
+  saved: Pick<ScreenSettings, 'brightness'>,
+  eff: EffectiveSettings,
+  caps: Capabilities,
+): number | null {
+  if (inDimWindow(minute, eff, caps)) return eff.dimLevel!;
+  return saved.brightness ?? null;
+}
+
+/**
  * Actions due at exactly `minute`.
  *
  * - screen_off at screenOffTime, screen_on at screenOnTime (when enabled and
@@ -157,7 +173,7 @@ export function targetBrightness(minute: number, eff: EffectiveSettings, caps: C
  * - Off wins: while the screen is (or is turning) off, no brightness change
  *   is sent, because setting a brightness can light the screen again. A
  *   screen_on in the same minute as a dim edge already sets the right level
- *   (targetBrightness), so the dim edge is dropped too.
+ *   (screenOnBrightness), so the dim edge is dropped too.
  */
 export function eventsAt(minute: number, eff: EffectiveSettings, caps: Capabilities): ScheduledAction[] {
   const out: ScheduledAction[] = [];
@@ -188,7 +204,7 @@ export interface ReconcileTarget {
 
 /**
  * Startup reconciliation: inside the off window ensure off; otherwise, when
- * the morning screen-on is enabled, ensure on (which sets the brightness).
+ * the morning screen-on is enabled, ensure on (brightness: see screenOnBrightness).
  * Without a power action, brightness is only set when it is relevant: a dim
  * level or a saved brightness exists (otherwise the device keeps its own
  * auto-brightness).

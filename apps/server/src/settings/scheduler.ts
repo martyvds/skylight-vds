@@ -8,7 +8,7 @@ import {
   eventsAt,
   localMinute,
   reconcileTarget,
-  targetBrightness,
+  screenOnBrightness,
   type ScheduledAction,
 } from './schedule.js';
 import type { SettingsStore } from './store.js';
@@ -65,7 +65,10 @@ export class Scheduler {
 
   start(): void {
     if (this.timer) return;
-    this.running = this.reconcile().catch((e) => this.log(`[scheduler] reconcile failed: ${(e as Error).message}`));
+    this.running = this.timeZone()
+      .then((tz) => this.log(`[scheduler] started (tz=${tz ?? 'system'}, screens=${this.screens().length})`))
+      .then(() => this.reconcile())
+      .catch((e) => this.log(`[scheduler] reconcile failed: ${(e as Error).message}`));
     this.timer = setInterval(() => {
       this.running = this.running.then(async () => void (await this.tick())).catch((e) => this.log(`[scheduler] tick failed: ${(e as Error).message}`));
     }, TICK_MS);
@@ -108,10 +111,10 @@ export class Scheduler {
   }
 
   private async run(screen: ScreenConfig, action: ScheduledAction, minute: number): Promise<void> {
-    const { eff, caps } = this.effective(screen);
+    const { saved, eff, caps } = this.effective(screen);
     const a = this.o.actions;
     if (action === 'screen_off') await a.screenOff(screen);
-    else if (action === 'screen_on') await a.screenOn(screen, targetBrightness(minute, eff, caps));
+    else if (action === 'screen_on') await a.screenOn(screen, screenOnBrightness(minute, saved, eff, caps));
     else if (action === 'dim') await a.setBrightness(screen, eff.dimLevel ?? eff.brightness);
     else await a.setBrightness(screen, eff.brightness);
   }
@@ -126,7 +129,7 @@ export class Scheduler {
       for (const action of eventsAt(lm.minute, eff, caps)) this.o.store.markFired(`${screen.id}:${action}`, lm.key);
       try {
         if (t.power === 'off') await this.o.actions.screenOff(screen);
-        else if (t.power === 'on') await this.o.actions.screenOn(screen, targetBrightness(lm.minute, eff, caps));
+        else if (t.power === 'on') await this.o.actions.screenOn(screen, screenOnBrightness(lm.minute, saved, eff, caps));
         else if (t.brightness !== null) await this.o.actions.setBrightness(screen, t.brightness);
       } catch (err) {
         this.log(`[scheduler] ${screen.id}: reconcile failed: ${(err as Error).message}`);

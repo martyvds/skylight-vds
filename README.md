@@ -8,7 +8,7 @@ screensaver and Photos tab fed by a public iCloud shared album.
 
 - **v1:** card layout (this release)
 - **3D tab:** your own three.js house model (`house3d_path`), served offline with pause/resume; one HA entity can drive the model's Lights toggle (`house3d_lights_entity`); live room states are planned (see [docs/architecture.md](docs/architecture.md#3d-house-tab-017))
-- **Home view:** Weather + Security (left), calendar (middle), To-do + Print Farm (right); scenes, lights and climate are on the Controls tab
+- **Home view:** Weather + Security (left), calendar (middle), To-do list buttons + Climate Control + Print Farm (right); scenes, lights and the `climate` list are on the Controls tab
 
 ```
 apps/web      React 19 + TypeScript + Vite 6 + Tailwind CSS v3 (chrome95 build)
@@ -80,13 +80,15 @@ List items use `entity_id` (the legacy `entity` key still works as an alias).
 | `calendars`, `calendarDays` | `calendar.*` with `label` + `color`, look-ahead window (Home card) |
 | `calendar_idle_reset_minutes` | Calendar tab: minutes without a touch before the date jumps back to today, keeping the Day/Week/Month choice (default 5, `0` = off) |
 | `calendars_auto`, `calendars_exclude` | also show every other `calendar.*` in HA (default off), minus excludes; explicit `calendars` always win |
-| `todos` | `todo.*` with `label` and optional `person` (Chores tab) |
+| `todos` | `todo.*` with `label` and optional `person`. Home shows one button per list (label + open count); a tap opens the Chores tab with that list selected |
 | `scenes` | `scene.*` buttons |
 | `helpers` | optional `night_dim`, `kiosk_screensaver` (`input_boolean`), `dinner_tonight`, `family_note` (`input_text`), `active_view` (`input_select`) |
 | `covers`, `locks`, `obstruction_sensors` | garage doors, locks, garage obstruction `binary_sensor.*` (lock tiles sit next to the garage tiles on the Security card) |
 | `locks_controls` | lock / unlock from the tablet (default `true`). Locking is one tap; unlocking asks for confirmation first. `false` = lock tiles are display-only and the BFF rejects `lock.lock` / `lock.unlock` |
 | `cameras` | `{ id, entity_id, label }` snapshots at `/api/cameras/<id>` |
-| `lights`, `fans`, `media_players`, `climate` | controls (Controls tab) |
+| `lights`, `fans`, `media_players`, `climate` | controls (Controls tab). `climate` is unchanged and independent of `climate_card` |
+| `climate_card` | Home view **Climate Control** card: `{ thermostat_entity?, thermostat_label? (default Thermostat), sensors: [{ entity_id, label?, humidity_entity? }] }` (up to 6 `sensor.*`). Unset or empty = no card. See below |
+| `climate_controls` | Climate card setpoint / mode buttons (default `true`); `false` = status only and the BFF refuses `POST /api/climate` |
 | `telemetry_sensors`, `safety_sensors` | `sensor.*` values, smoke/CO/leak `binary_sensor.*` |
 | `persons` | `person.*` presence in the title bar on every view: avatar (the person's HA picture, proxied by the BFF, else initials), short name (`label`, else the first word of the friendly name) and Home / Away / zone |
 | `homeInfo` | optional extra status tiles (any domain) |
@@ -103,6 +105,9 @@ List items use `entity_id` (the legacy `entity` key still works as an alias).
 
 Environment: `HA_URL`, `HA_TOKEN`, `CONFIG_PATH`, `PORT` (8099), `WEB_DIST`,
 `PERF_MODE`, `DEMO=1`, `LOCKS_CONTROLS` (overrides `locks_controls`),
+`CLIMATE_CONTROLS` (overrides `climate_controls`), `DEMO_CLIMATE` (demo mode
+only: `none` = no Climate card, `missing` = nothing paired yet, `sensors` = no
+thermostat in HA, `offline` = thermostat and one sensor unavailable),
 `SCREENSAVER_ALBUM_URL` (overrides `screensaver_album_url`),
 `HOUSE3D_PATH` (overrides `house3d_path`), `HOUSE3D_ALLOWED_ROOTS`
 (comma-separated, default `/share,/homeassistant,/config`),
@@ -122,6 +127,62 @@ the **Photos** tab has a thumbnail grid, a full-screen viewer and **Play
 slideshow**. Without an album the idle screensaver is off, the helper shows a
 clock, and demo mode uses generated placeholder images. Details:
 [docs/architecture.md](docs/architecture.md#photo-screensaver).
+
+### Climate Control card (0.1.11)
+
+The Home view's right column shows a **Climate Control** card between the
+To-do buttons and Print Farm when `climate_card` is set. It is separate from
+the `climate` list (Controls tab), which keeps its shape.
+
+```yaml
+climate_card:
+  thermostat_entity: climate.home     # optional
+  thermostat_label: Thermostat        # optional
+  sensors:                            # list, up to 6
+    - entity_id: sensor.bedroom_1_temperature
+      label: Bedroom 1
+      humidity_entity: sensor.bedroom_1_humidity   # optional
+climate_controls: true                # bool, default true; false = status-only
+```
+
+- **Thermostat.** Large current temperature (`current_temperature`) with
+  `current_humidity` next to it when reported, the setpoint with **-** / **+**
+  (steps by `target_temp_step`, else 1, clamped to `min_temp` / `max_temp`;
+  taps within about 1 s are sent as one `climate.set_temperature`; the new
+  value shows at once and rolls back if the call fails), mode chips from
+  `hvac_modes` (`climate.set_hvac_mode`), the current `hvac_action` (Heating
+  / Cooling / Idle) in small text and the current preset (`preset_mode`) as
+  a small read-only label (`none` is hidden, `going_to_sleep` shows as "Going
+  to sleep"; there is no preset control).
+- **Steppers follow the current mode.** `heat` and `cool` always use the
+  single `temperature`; `heat_cool` always uses two steppers (Heat / Cool)
+  for `target_temp_low` / `target_temp_high`, which are sent together with
+  low never passing high; `off` shows no setpoint. Values of the other kind
+  that a thermostat keeps around (e.g. stale low / high in heat) are ignored.
+  The BFF rejects a setpoint type that doesn't match the current mode.
+  Setpoint buttons pause while a mode change is in flight. All buttons are at
+  least 44 px.
+- **Thermostat schedules.** Thermostats that run their own schedule (e.g.
+  many Matter thermostats) may override a setpoint at the next schedule step.
+  After a call, the card shows whatever HA reports next.
+- **Units.** From HA's core config (`unit_system.temperature`), else the
+  thermostat's `temperature_unit`, else the first sensor's
+  `unit_of_measurement`, else a guess from the values, else °C.
+- **Sensors.** A 2-column grid: label, temperature, optional humidity.
+- **Not paired yet?** Configure the planned entity ids now. Until they exist
+  in HA the card shows **Thermostat not connected yet** and each sensor a dim
+  **—** with **Not connected**; it lights up by itself once they appear (no
+  restart). An entity that exists but is `unavailable` / `unknown` shows
+  **Thermostat offline** (no controls) or **Offline** for a sensor.
+- Sensors only (no `thermostat_entity`) shows just the grid. With
+  `climate_card` unset or empty the card is not rendered and Print Farm takes
+  the space.
+- **Security.** Calls go to a dedicated `POST /api/climate`, only for the
+  configured `thermostat_entity`, only `climate.set_temperature` (either
+  `temperature`, or `target_temp_low` + `target_temp_high`) and
+  `climate.set_hvac_mode` (a mode from `hvac_modes`), with finite numbers in
+  range and no extra fields. The thermostat is not callable through the
+  generic `/api/ha/service` proxy (unless it is also in `climate`).
 
 ### Settings tab, screens and schedule (0.1.10)
 
@@ -174,11 +235,17 @@ screens:
 - **No services?** That screen's hardware controls are disabled and Settings
   says **Not connected to this tablet yet**. Screensaver timing still works.
 - **Brightness** turns off the tablet's auto-brightness. That is expected.
-- **Morning on** calls `screen_on_service`, then sets the brightness (the
-  saved one, default 100, or the dim level when inside the dim window). A
-  screen turned off by zeroing its brightness stays dark after a screen-on
-  call alone. **Night off** calls `screen_off_service`. The **Screen off for
-  10s, then on** test runs off, waits 10 s, then the same on sequence.
+  With no saved brightness the slider starts at the tablet's actual
+  brightness when `status_entity` reports one (a `brightness` attribute,
+  0-255 for `light.*`, else scaled by `brightness_max`; or the state of a
+  brightness sensor, e.g. unit `%`), else at 100. That starting value is not
+  saved until you move the slider.
+- **Morning on** calls `screen_on_service`, then sets the brightness only when
+  one is saved (or the dim level when inside the dim window). With no saved
+  brightness it leaves the brightness alone (0.1.11; it used to force 100). A
+  screen turned off by zeroing its brightness needs a saved brightness to
+  light up again. **Night off** calls `screen_off_service`. The **Screen off
+  for 10s, then on** test and the startup reconciliation follow the same rule.
 - **Schedule.** The add-on runs the schedule itself, so it works with no
   browser open. It checks every minute in the Home Assistant time zone (else
   `TZ`, else the system zone). Windows may cross midnight (e.g. off 23:00, on
@@ -186,6 +253,7 @@ screens:
   not fire again. On startup each screen is brought to the state the schedule
   implies: off inside the off window, otherwise on (when morning-on is enabled),
   plus the dim or normal brightness when a dim level or saved brightness exists.
+  The log shows `[scheduler] started (tz=…, screens=N)` at startup.
   **Off wins:** if screen-off and dimming fall in the same minute, or a dim edge
   falls while the screen is scheduled off, no brightness is sent, because
   setting a brightness can light the screen again. Dimming runs only when a dim

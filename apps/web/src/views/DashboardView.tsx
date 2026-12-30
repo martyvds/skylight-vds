@@ -1,5 +1,6 @@
 import { Empty } from '../components/Card';
 import { CalendarWidget } from '../widgets/calendar';
+import { climateCardConfigured, ClimateWidget } from '../widgets/climate';
 import { HomeInfoWidget } from '../widgets/home-info';
 import { PrintersWidget } from '../widgets/printers';
 import { TodosWidget } from '../widgets/todos';
@@ -14,24 +15,41 @@ export function dashboardSlots(config: ViewProps['config']) {
     security: w.homeInfo,
     calendar: w.calendar,
     todos: w.todos,
+    // Only when climate_card has a thermostat or sensors (no empty box otherwise).
+    climate: climateCardConfigured(config),
     // Always shown: with no printers it is a small "No printers configured" card.
     printers: true,
+  };
+}
+
+/** Right-column card classes (exported for the layout tests). */
+export function rightColumnClasses(s: Pick<ReturnType<typeof dashboardSlots>, 'todos' | 'climate'>) {
+  return {
+    // Header + list buttons only: its content height.
+    todos: 'shrink-0',
+    // Content height; may shrink (scrolls inside) before Print Farm does.
+    climate: 'min-h-0 flex-initial',
+    // Fills the rest of the column (the whole column when it is alone).
+    printers: s.todos || s.climate ? 'min-h-[120px] flex-auto' : 'min-h-0 flex-1',
   };
 }
 
 /**
  * Home view, designed natively for a 1280x720 CSS viewport (632 px of
  * content height under the header):
- *  [ weather   ][ calendar        ][ todos      ]
- *  [ security  ][                 ][ print farm ]
- * Weather and Print Farm size to their content; Security and To-dos take
- * the rest of their column. Scenes, lights and climate live on the
- * Controls tab.
+ *  [ weather   ][ calendar        ][ to-do (list buttons) ]
+ *  [ security  ][                 ][ climate control      ]
+ *  [           ][                 ][ print farm           ]
+ * Weather, To-do and Climate size to their content; Security and Print
+ * Farm take the rest of their column. Without a climate_card the Climate
+ * card is not rendered at all. Scenes, lights and the `climate` list live
+ * on the Controls tab.
  */
 export function DashboardView({ config }: ViewProps) {
   const s = dashboardSlots(config);
   const left = s.weather || s.security;
-  const right = s.todos || s.printers;
+  const right = s.todos || s.climate || s.printers;
+  const rc = rightColumnClasses(s);
   if (!left && !s.calendar && !s.todos && (config.printers ?? []).length === 0) {
     return <Empty>No widgets configured. Edit your config to add entities.</Empty>;
   }
@@ -48,10 +66,9 @@ export function DashboardView({ config }: ViewProps) {
       )}
       {right && (
         <div className={`${s.calendar ? 'col-span-4' : 'col-span-9'} flex min-h-0 flex-col gap-3`}>
-          {s.todos && <TodosWidget config={config} className="min-h-[220px] flex-1" />}
-          {s.printers && (
-            <PrintersWidget config={config} className={s.todos ? 'max-h-[50%] shrink-0' : 'min-h-0 flex-1'} />
-          )}
+          {s.todos && <TodosWidget config={config} className={rc.todos} />}
+          {s.climate && <ClimateWidget config={config} className={rc.climate} />}
+          {s.printers && <PrintersWidget config={config} className={rc.printers} />}
         </div>
       )}
     </div>

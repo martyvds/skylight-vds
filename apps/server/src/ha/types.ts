@@ -20,6 +20,8 @@ export interface HaForecast {
 /** Subset of HA `GET /api/config` the BFF uses. */
 export interface HaCoreConfig {
   time_zone?: string;
+  /** `unit_system.temperature`, e.g. "°F" or "°C". */
+  temperature_unit?: string;
 }
 
 export interface HaCalendarEvent {

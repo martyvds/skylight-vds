@@ -6,6 +6,8 @@
  */
 import { localDayKey } from './format';
 import type {
+  ClimateCardConfig,
+  ClimateData,
   CalendarData,
   ControlsData,
   HelpersData,
@@ -81,6 +83,8 @@ export function demoConfig(): UiConfig {
     fans: [e('fan.bedroom', 'Bedroom Fan')],
     media_players: [e('media_player.living_room', 'Living Room Speaker')],
     climate: [e('climate.main_floor', 'Main Floor')],
+    climateCard: DEMO_CLIMATE_CARD,
+    climateControls: true,
     telemetry_sensors: [],
     safety_sensors: DEMO_SAFETY().map((s) => e(s.entity_id, s.label)),
     persons: DEMO_PERSONS.map((p) => e(p.entity_id, p.label)),
@@ -88,6 +92,56 @@ export function demoConfig(): UiConfig {
     home_info_title: 'Security',
     printers: DEMO_PRINTERS,
     house3d_lights_entity: '',
+  };
+}
+
+const DEMO_CLIMATE_CARD: ClimateCardConfig = {
+  thermostat: e('climate.home', 'Thermostat'),
+  sensors: [1, 2, 3, 4].map((n) => ({
+    ...e(`sensor.bedroom_${n}_temperature`, `Bedroom ${n}`),
+    humidity_entity: n < 4 ? `sensor.bedroom_${n}_humidity` : null,
+  })),
+};
+
+/** Client-side fallback: Matter-style thermostat (heat to 68, 69° / 34%, idle, preset Home), 4 bedrooms. */
+export function demoClimate(): ClimateData {
+  const temps = [71, 69, 72, 70];
+  const hums = [44, 47, 41];
+  return {
+    demo: true,
+    configured: true,
+    controls: true,
+    unit: '°F',
+    thermostat: {
+      entity_id: 'climate.home',
+      label: 'Thermostat',
+      status: 'ok',
+      hvac_mode: 'heat',
+      hvac_modes: ['off', 'heat', 'cool', 'heat_cool'],
+      hvac_action: 'idle',
+      current_temperature: 69,
+      current_humidity: 34,
+      temperature: 68,
+      target_temp_low: null,
+      target_temp_high: null,
+      min_temp: 40,
+      max_temp: 99,
+      step: 1,
+      dual: false,
+      setpoint_kind: 'single',
+      preset_mode: 'home',
+      preset_modes: ['home', 'away', 'going_to_sleep', 'sleep', 'vacation', 'none'],
+      supports_single: true,
+      supports_range: true,
+    },
+    sensors: DEMO_CLIMATE_CARD.sensors.map((s, i) => ({
+      entity_id: s.entity_id,
+      label: s.label,
+      status: 'ok',
+      temperature: temps[i]!,
+      unit: '°F',
+      humidity: s.humidity_entity ? { entity_id: s.humidity_entity, status: 'ok', value: hums[i]! } : null,
+    })),
   };
 }
 

@@ -24,7 +24,13 @@ export class DemoHaClient implements HaClient {
   private todos = new Map<string, HaTodoItem[]>();
   private listeners = new Set<StateChangeListener>();
 
-  constructor(private readonly dashboard: DashboardConfig) {
+  private readonly climateMode: DemoClimateMode;
+
+  constructor(
+    private readonly dashboard: DashboardConfig,
+    opts: { climate?: DemoClimateMode } = {},
+  ) {
+    this.climateMode = opts.climate ?? 'full';
     this.seed();
   }
 
@@ -89,6 +95,7 @@ export class DemoHaClient implements HaClient {
         temperature_unit: '°F',
       });
     }
+    this.seedClimateCard();
     for (const cam of d.cameras) this.set(cam.entity_id, 'idle', { friendly_name: cam.label });
     for (const c of d.covers) this.set(c.entity_id, 'closed', { friendly_name: c.label, device_class: 'garage' });
     // Locked, unlocked, then one that is offline (real locks drop out for a while).
@@ -195,6 +202,62 @@ export class DemoHaClient implements HaClient {
     });
   }
 
+  /**
+   * Climate card: a Matter-style thermostat (heat to 68, 69° and 34% inside,
+   * idle, preset Home, 40-99 °F, no target_temp_step) and room sensors.
+   * `missing` leaves every climate_card entity out (planned, not paired yet),
+   * `sensors` only the thermostat, `offline` makes the thermostat and the
+   * second sensor unavailable.
+   */
+  private seedClimateCard() {
+    const card = this.dashboard.climateCard;
+    const mode = this.climateMode;
+    if (!card || mode === 'missing') return;
+    if (card.thermostat && mode !== 'sensors' && !this.states.has(card.thermostat.entity_id)) {
+      if (mode === 'offline') {
+        this.set(card.thermostat.entity_id, 'unavailable', { friendly_name: card.thermostat.label });
+      } else {
+        this.set(card.thermostat.entity_id, 'heat', {
+          friendly_name: card.thermostat.label,
+          hvac_modes: ['off', 'heat', 'cool', 'heat_cool'],
+          hvac_action: 'idle',
+          current_temperature: 69,
+          current_humidity: 34,
+          temperature: 68,
+          // Stale range values from an earlier heat_cool period (Matter
+          // thermostats keep them); the card ignores them in heat.
+          target_temp_low: 66,
+          target_temp_high: 74,
+          min_temp: 40,
+          max_temp: 99,
+          preset_mode: 'home',
+          preset_modes: ['home', 'away', 'going_to_sleep', 'sleep', 'vacation', 'none'],
+          // TARGET_TEMPERATURE | TARGET_TEMPERATURE_RANGE | PRESET_MODE | TURN_OFF | TURN_ON
+          supported_features: 1 | 2 | 16 | 128 | 256,
+        });
+      }
+    }
+    const temps = ['71', '69', '72', '70'];
+    const hums = ['44', '47', '41', '45'];
+    card.sensors.forEach((s, i) => {
+      const offline = mode === 'offline' && i === 1;
+      if (!this.states.has(s.entity_id)) {
+        this.set(s.entity_id, offline ? 'unavailable' : temps[i % temps.length]!, {
+          friendly_name: `${s.label} temperature`,
+          unit_of_measurement: '°F',
+          device_class: 'temperature',
+        });
+      }
+      if (s.humidity_entity && !this.states.has(s.humidity_entity)) {
+        this.set(s.humidity_entity, offline ? 'unavailable' : hums[i % hums.length]!, {
+          friendly_name: `${s.label} humidity`,
+          unit_of_measurement: '%',
+          device_class: 'humidity',
+        });
+      }
+    });
+  }
+
   private seedSensor(e: LabeledEntity) {
     const id = e.entity_id;
     if (/humid/.test(id)) this.set(id, '41', { friendly_name: e.label, unit_of_measurement: '%', device_class: 'humidity' });
@@ -216,7 +279,7 @@ export class DemoHaClient implements HaClient {
   }
 
   async getCoreConfig(): Promise<HaCoreConfig> {
-    return { time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone };
+    return { time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone, temperature_unit: '°F' };
   }
 
   /**
@@ -373,8 +436,39 @@ export class DemoHaClient implements HaClient {
         if (service === 'volume_mute') attrs.is_volume_muted = data.is_volume_muted === true;
         next = cur.state;
       } else if (domain === 'climate') {
+        if (cur.state === 'unavailable') continue;
         if (typeof data.temperature === 'number') attrs.temperature = data.temperature;
+        if (typeof data.target_temp_low === 'number' && typeof data.target_temp_high === 'number') {
+          attrs.target_temp_low = data.target_temp_low;
+          attrs.target_temp_high = data.target_temp_high;
+        }
         next = typeof data.hvac_mode === 'string' ? data.hvac_mode : cur.state;
+        if (next !== cur.state) {
+          // heat_cool uses the low / high pair, heat / cool the single
+          // setpoint. Like a Matter thermostat, the other kind's values stay
+          // behind (stale); only missing ones are filled in.
+          const single = typeof attrs.temperature === 'number' ? attrs.temperature : null;
+          if (next === 'heat_cool') {
+            if (typeof attrs.target_temp_low !== 'number') attrs.target_temp_low = (single ?? 68) - 2;
+            if (typeof attrs.target_temp_high !== 'number') attrs.target_temp_high = (single ?? 68) + 4;
+          } else if (next !== 'off' && single === null) {
+            attrs.temperature = 68;
+          }
+        }
+        const t = typeof attrs.current_temperature === 'number' ? attrs.current_temperature : null;
+        const sp = typeof attrs.temperature === 'number' ? attrs.temperature : null;
+        const lo = typeof attrs.target_temp_low === 'number' ? attrs.target_temp_low : null;
+        const hi = typeof attrs.target_temp_high === 'number' ? attrs.target_temp_high : null;
+        if (t !== null && attrs.hvac_action !== undefined) {
+          attrs.hvac_action =
+            next === 'off'
+              ? 'off'
+              : (next === 'heat' && sp !== null && sp > t) || (next === 'heat_cool' && lo !== null && lo > t)
+                ? 'heating'
+                : (next === 'cool' && sp !== null && sp < t) || (next === 'heat_cool' && hi !== null && hi < t)
+                  ? 'cooling'
+                  : 'idle';
+        }
       }
       // Scenes are stateless in HA; their state is the last-activated timestamp.
       if (domain === 'scene') next = new Date().toISOString();
@@ -415,6 +509,9 @@ export class DemoHaClient implements HaClient {
     this.listeners.clear();
   }
 }
+
+/** DEMO_CLIMATE: which Climate card entities the demo "HA" has. */
+export type DemoClimateMode = 'full' | 'sensors' | 'missing' | 'offline';
 
 /** Demo locks report the final state after this long (shows the pending UI). */
 export const DEMO_LOCK_DELAY_MS = 1200;

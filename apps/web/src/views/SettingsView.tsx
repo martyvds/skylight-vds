@@ -169,8 +169,23 @@ interface CardsProps {
   testMsg: string | null;
 }
 
+/**
+ * Brightness the slider shows: the saved value, else the tablet's actual
+ * brightness from its status entity (not saved until the user moves the
+ * slider), else the effective default (100).
+ */
+export function shownBrightness(data: Pick<SettingsData, 'settings' | 'effective' | 'status'>): { value: number; fromDevice: boolean } {
+  if (data.settings.brightness !== null) return { value: data.effective.brightness, fromDevice: false };
+  const pct = data.status?.brightnessPct;
+  if (typeof pct === 'number' && Number.isFinite(pct)) {
+    return { value: Math.max(0, Math.min(100, Math.round(pct))), fromDevice: true };
+  }
+  return { value: data.effective.brightness, fromDevice: false };
+}
+
 function SettingsCards({ data, save, flush, runTest, testMsg }: CardsProps) {
   const { settings: s, effective: e, defaults: def, capabilities: caps } = data;
+  const shown = shownBrightness(data);
   const hardware = caps.brightness || caps.screenOn || caps.screenOff;
   const release = () => void flush();
   return (
@@ -184,17 +199,17 @@ function SettingsCards({ data, save, flush, runTest, testMsg }: CardsProps) {
       <div className="grid min-h-0 flex-1 grid-cols-3 grid-rows-1 gap-3">
         <Card title="Brightness & dimming">
           <div className="scroll-y -mr-2 flex flex-1 flex-col gap-4 pr-2">
-            <Field label="Screen brightness" value={`${e.brightness}%`}>
+            <Field label="Screen brightness" value={`${shown.value}%${shown.fromDevice ? ' (tablet)' : ''}`}>
               <Range
                 label="Screen brightness"
-                value={e.brightness}
+                value={shown.value}
                 disabled={!caps.brightness}
                 onChange={(v) => save({ brightness: v })}
                 onRelease={release}
               />
             </Field>
             {caps.brightness && (
-              <ActionButton onClick={() => void runTest('brightness', e.brightness)}>Apply brightness</ActionButton>
+              <ActionButton onClick={() => void runTest('brightness', shown.value)}>Apply brightness</ActionButton>
             )}
             <Field
               label="Night dim level"
@@ -286,7 +301,7 @@ function SettingsCards({ data, save, flush, runTest, testMsg }: CardsProps) {
               onTime={(v) => save({ screenOnTime: v })}
             />
             {caps.screenOff && caps.screenOn && (
-              <ActionButton onClick={() => void runTest('screen_cycle', e.brightness)}>
+              <ActionButton onClick={() => void runTest('screen_cycle', s.brightness ?? undefined)}>
                 Screen off for 10s, then on
               </ActionButton>
             )}

@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { Card, Empty, Skeleton } from '../components/Card';
+import { Card, Empty } from '../components/Card';
 import { CheckIcon } from '../components/Icons';
 import { api } from '../lib/api';
+import { useNavigation } from '../lib/navigation';
 import { demoTodos } from '../lib/demo';
 import type { TodoItem, TodoList, TodosData, TodoStatus, UiConfig } from '../lib/types';
 import { useResource, type Resource } from '../lib/useResource';
@@ -101,53 +102,63 @@ export function TodoError({ error }: { error: string | null }) {
   );
 }
 
-export function TodosWidget({ config, className }: { config: UiConfig; className?: string }) {
-  const { r, error, toggle } = useTodos(config);
-  const [active, setActive] = useState(0);
-  const lists = r.data?.lists ?? [];
-  const list = lists[Math.min(active, Math.max(0, lists.length - 1))];
+/** Open items left on a list (the count on its Home button). */
+export function remainingCount(list: TodoList): number {
+  return list.items.filter((it) => it.status !== 'completed').length;
+}
 
+/**
+ * Home To-do card: only the list buttons (label + open count). A tap opens
+ * the Chores tab with that list selected; items live on the Chores tab.
+ * Buttons wrap onto more rows instead of scrolling sideways.
+ */
+export function TodosWidget({ config, className }: { config: UiConfig; className?: string }) {
+  const { r } = useTodos(config);
+  const { navigate } = useNavigation();
   return (
-    <Card title="To-do" className={className} status={r.status} updatedAt={r.updatedAt}>
-      {!r.data ? (
-        <Skeleton lines={4} />
-      ) : lists.length === 0 ? (
-        <Empty>No lists configured</Empty>
-      ) : (
-        <>
-          <div className={`scroll-x mb-3 flex gap-1.5 ${lists.length > 3 ? '-mx-1 px-1' : ''}`} role="tablist">
-            {lists.map((l, i) => {
-              const remaining = l.items.filter((it) => it.status !== 'completed').length;
-              const selected = l === list;
-              return (
-                <button
-                  key={l.entity_id}
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  onClick={() => setActive(i)}
-                  className={`pressable touch flex items-center justify-center gap-2 rounded-xl px-3 text-sm font-medium ${
-                    lists.length > 3 ? 'shrink-0' : 'min-w-0 flex-1'
-                  } ${
-                    selected ? 'bg-white/15 text-white' : 'glass-chip text-white/60'
-                  }`}
-                >
-                  <span className="truncate">{l.label}</span>
-                  <span
-                    className={`rounded-full px-1.5 text-[11px] tabular-nums ${
-                      remaining === 0 ? 'bg-emerald-400/20 text-emerald-200' : 'bg-white/10 text-white/70'
-                    }`}
-                  >
-                    {remaining === 0 ? '✓' : remaining}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-          {list && <TodoItems list={list} toggle={toggle} />}
-          <TodoError error={error} />
-        </>
-      )}
+    <Card title="To-do" className={className} status={r.status} updatedAt={r.updatedAt} dense>
+      <TodoButtons lists={r.data?.lists ?? null} configured={config.todos.length} onOpen={(id) => navigate('chores', { todoList: id })} />
     </Card>
+  );
+}
+
+/** Card body (exported for tests). */
+export function TodoButtons({
+  lists,
+  configured,
+  onOpen,
+}: {
+  lists: TodoList[] | null;
+  configured: number;
+  onOpen: (entityId: string) => void;
+}) {
+  if (configured === 0) return <Empty>No lists configured</Empty>;
+  if (!lists) return <div className="h-12 rounded-xl bg-white/5" />;
+  if (lists.length === 0) return <Empty>No lists configured</Empty>;
+  return (
+    <div className="flex flex-wrap gap-1.5" data-todo-buttons="">
+      {lists.map((l) => {
+        const remaining = remainingCount(l);
+        return (
+          <button
+            key={l.entity_id}
+            type="button"
+            onClick={() => onOpen(l.entity_id)}
+            aria-label={`${l.label}: ${remaining === 0 ? 'all done' : `${remaining} open`}. Open in Chores`}
+            data-list={l.entity_id}
+            className="pressable touch glass-chip flex min-w-0 max-w-full flex-auto items-center justify-center gap-2 whitespace-nowrap rounded-xl px-3 text-sm font-medium text-white/75"
+          >
+            <span className="truncate">{l.label}</span>
+            <span
+              className={`shrink-0 rounded-full px-1.5 text-[11px] tabular-nums ${
+                remaining === 0 ? 'bg-emerald-400/20 text-emerald-200' : 'bg-white/10 text-white/70'
+              }`}
+            >
+              {l.error ? '!' : remaining === 0 ? '✓' : remaining}
+            </span>
+          </button>
+        );
+      })}
+    </div>
   );
 }

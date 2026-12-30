@@ -54,18 +54,19 @@ export class ScreenActions {
   }
 
   /**
-   * Morning screen-on: screen_on_service, then the brightness. A screen
-   * turned off by zeroing its brightness stays dark after screen_on alone.
+   * Screen-on: screen_on_service, then the brightness when one is given (a
+   * saved brightness or the dim level). `null` leaves the brightness to the
+   * device (its own / auto brightness), so a screen-on never forces 100%.
    */
-  async screenOn(screen: ScreenConfig, brightness: number): Promise<boolean> {
+  async screenOn(screen: ScreenConfig, brightness: number | null): Promise<boolean> {
     if (!screen.screenOn) return false;
     await this.call(screen, 'screen on', triggerCall(screen.screenOn));
-    if (screen.brightness) await this.setBrightness(screen, brightness);
+    if (screen.brightness && brightness !== null) await this.setBrightness(screen, brightness);
     return true;
   }
 
-  /** Test: off, wait 10 s, then the morning-on sequence. */
-  async screenCycle(screen: ScreenConfig, brightness: number, offMs = SCREEN_CYCLE_OFF_MS): Promise<void> {
+  /** Test: off, wait 10 s, then the screen-on sequence (brightness null = leave it). */
+  async screenCycle(screen: ScreenConfig, brightness: number | null, offMs = SCREEN_CYCLE_OFF_MS): Promise<void> {
     await this.screenOff(screen);
     await this.sleep(offMs);
     await this.screenOn(screen, brightness);

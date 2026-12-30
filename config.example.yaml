@@ -115,6 +115,28 @@ media_players:           # media_player.*
 climate:                 # climate.* (single entity or list; thermostat slot)
   - entity_id: climate.main_floor
     label: Main Floor
+
+# --- Home view Climate Control card (0.1.11) ----------------------------------
+# Separate from `climate` above (that list feeds the Controls tab and keeps its
+# shape). Leave climate_card out (or empty) and the Home view has no Climate
+# card. Entities may be planned ids that don't exist in HA yet: the card shows
+# "Thermostat not connected yet" / "Not connected" until they are paired and
+# then lights up on its own (live over /ws, no restart).
+climate_card:
+  thermostat_entity: climate.home          # optional: setpoint -/+ and mode chips
+  thermostat_label: Thermostat             # optional (default "Thermostat")
+  sensors:                                 # sensor.* temperature rows, up to 6
+    - entity_id: sensor.bedroom_1_temperature
+      label: Bedroom 1
+      humidity_entity: sensor.bedroom_1_humidity   # optional sensor.*
+    - entity_id: sensor.bedroom_2_temperature
+      label: Bedroom 2
+      humidity_entity: sensor.bedroom_2_humidity
+    - entity_id: sensor.kid_1_bedroom_temperature
+      label: Kid 1
+    - entity_id: sensor.kid_2_bedroom_temperature
+      label: Kid 2
+climate_controls: true   # false = status only (no setpoint / mode buttons; POST /api/climate refuses)
 telemetry_sensors:       # sensor.*
   - entity_id: sensor.outdoor_temperature
     label: Outside
