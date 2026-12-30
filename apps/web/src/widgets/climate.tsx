@@ -7,6 +7,7 @@ import {
   ClimateController,
   formatTemp,
   modeLabel,
+  rangeGap,
   presetLabel,
   serverSetpoint,
   type ClimateControllerState,
@@ -43,7 +44,7 @@ export interface ClimateControls {
 }
 
 /** Debounced, optimistic thermostat controls over POST /api/climate. */
-export function useClimateControls(thermostat: ThermostatData | null, refresh?: () => void): ClimateControls {
+export function useClimateControls(thermostat: ThermostatData | null, refresh?: () => void, unit = '°F'): ClimateControls {
   const refreshRef = useRef(refresh);
   refreshRef.current = refresh;
   const ref = useRef<ClimateController | null>(null);
@@ -57,6 +58,9 @@ export function useClimateControls(thermostat: ThermostatData | null, refresh?: 
     });
   }
   const c = ref.current;
+  useEffect(() => {
+    c.setUnit(unit);
+  }, [c, unit]);
   const [state, setState] = useState(c.state);
   useEffect(() => {
     setState(c.state);
@@ -81,7 +85,7 @@ export function ClimateWidget({ config, className }: { config: UiConfig; classNa
     enabled: climateCardConfigured(config),
   });
   const thermostat = r.data?.thermostat ?? null;
-  const controls = useClimateControls(thermostat, r.refresh);
+  const controls = useClimateControls(thermostat, r.refresh, r.data?.unit);
   return (
     <Card title={CLIMATE_TITLE} className={className} status={r.status} updatedAt={r.updatedAt} dense>
       <ClimateBody data={r.data} controls={controls} sensorsConfigured={card?.sensors.length ?? 0} />
@@ -151,13 +155,15 @@ function ThermostatSection({
   if (t.status === 'unavailable') return <PlaceholderRow label={t.label} text="Thermostat offline" tone="offline" />;
   const ctl = controls?.controller ?? null;
   // Steppers follow the mode HA reports (heat / cool: one, heat_cool: two, off: none).
-  const setpoint: Setpoint | null = ctl ? ctl.shown(t) : serverSetpoint(t);
+  const reported: Setpoint | null = ctl ? ctl.shown(t) : serverSetpoint(t);
   const mode = ctl ? ctl.shownMode(t) : t.hvac_mode;
+  const gap = rangeGap(unit);
   // No setpoint taps while a mode change is in flight (the setpoint kind may change).
   const stepping = canControl && (ctl ? ctl.canStep(t) : false);
   const action = actionLabel(t.hvac_action);
   const preset = presetLabel(t.preset_mode);
-  const dual = setpoint?.kind === 'range';
+  const setpoint: Setpoint | null = mode === 'off' || t.hvac_mode === 'off' ? null : reported;
+  const dual = mode !== 'off' && setpoint?.kind === 'range';
   const humidity = t.current_humidity !== null && t.current_humidity !== undefined ? `${Math.round(t.current_humidity)}%` : null;
   const parts: Array<{ key: string; node: ReactNode }> = [];
   if (!dual) parts.push({ key: 'label', node: t.label });
@@ -230,8 +236,8 @@ function ThermostatSection({
                 value={v}
                 canControl={canControl}
                 disabled={!stepping}
-                atMin={end === 'low' ? v <= t.min_temp : v <= setpoint.low}
-                atMax={end === 'low' ? v >= setpoint.high : v >= t.max_temp}
+                atMin={end === 'low' ? v <= t.min_temp : v - gap <= setpoint.low}
+                atMax={end === 'low' ? v + gap >= setpoint.high : v >= t.max_temp}
                 onStep={(dir) => ctl?.stepRange(end, dir)}
                 what={end === 'low' ? 'heat setpoint' : 'cool setpoint'}
                 narrow

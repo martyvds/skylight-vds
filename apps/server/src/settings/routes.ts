@@ -7,6 +7,8 @@ import { PackageDismissError, type PackageMonitor } from '../package.js';
 import type { ScreenActions } from './actions.js';
 import { capabilitiesOf, defaultsFor, effectiveSettings, type Capabilities, type EffectiveSettings } from './schedule.js';
 import { settingsPatchSchema, type ScreenSettings, type SettingsStore } from './store.js';
+import { statusBrightnessPct, statusFlag } from './deviceStatus.js';
+export { statusBrightnessPct };
 
 /** Minimum gap between test actions on one screen. */
 export const TEST_COOLDOWN_MS = 3_000;
@@ -18,40 +20,10 @@ export interface ScreenStatus {
   brightness: number | null;
   /** The tablet's current brightness as 0-100 (null = unknown). See statusBrightnessPct. */
   brightnessPct: number | null;
-}
-
-const clampPct = (v: number) => Math.max(0, Math.min(100, Math.round(v)));
-
-/**
- * The tablet's actual brightness (0-100) from its read-only status entity:
- * - a `brightness` attribute: light.* uses HA's 0-255 scale; other domains
- *   are scaled by the screen's brightness_max (100 = already a percentage);
- * - else a numeric state of an entity that is clearly a brightness reading
- *   (unit "%", or "brightness" in its entity id / friendly name), scaled by
- *   brightness_max unless the unit is "%".
- * null when nothing usable is reported.
- */
-export function statusBrightnessPct(
-  entityId: string,
-  st: { state: string; attributes?: Record<string, unknown> } | null | undefined,
-  brightnessMax = 100,
-): number | null {
-  if (!st || st.state === 'unavailable' || st.state === 'unknown') return null;
-  const a = st.attributes ?? {};
-  const max = brightnessMax > 0 ? brightnessMax : 100;
-  const attr = a.brightness;
-  if (typeof attr === 'number' && Number.isFinite(attr)) {
-    if (entityId.startsWith('light.')) return clampPct((attr / 255) * 100);
-    return clampPct((attr / max) * 100);
-  }
-  if (entityId.startsWith('light.')) return st.state === 'off' ? 0 : null;
-  const unit = typeof a.unit_of_measurement === 'string' ? a.unit_of_measurement.trim() : '';
-  const name = typeof a.friendly_name === 'string' ? a.friendly_name : '';
-  const looksLikeBrightness = unit === '%' || /brightness/i.test(entityId) || /brightness/i.test(name);
-  if (!looksLikeBrightness || st.state.trim() === '') return null;
-  const v = Number(st.state);
-  if (!Number.isFinite(v)) return null;
-  return clampPct(unit === '%' ? v : (v / max) * 100);
+  /** Device-reported screen power (null = unknown). */
+  screenOn?: boolean | null;
+  /** Device-reported screensaver state (null = unknown). */
+  screensaverActive?: boolean | null;
 }
 
 /** GET/PUT /api/settings response. Never contains service strings. */
@@ -70,8 +42,8 @@ export interface SettingsResponse {
   applyError?: string;
 }
 
-export function settingsMessage(d: Pick<DashboardConfig, 'screensaver'>, store: SettingsStore, screenId: string): SettingsMessage {
-  const eff = effectiveSettings(store.get(screenId), defaultsFor(d));
+export function settingsMessage(d: Pick<DashboardConfig, 'screensaver'> & Partial<Pick<DashboardConfig, 'defaultBrightness' | 'screens'>>, store: SettingsStore, screenId: string): SettingsMessage {
+  const eff = effectiveSettings(store.get(screenId), defaultsFor(d, d.screens?.find((s) => s.id === screenId)));
   return {
     type: 'settings',
     screen: screenId,
@@ -133,17 +105,21 @@ export function mountSettingsRoutes(app: Express, deps: SettingsRouteDeps): void
       /* show as unknown */
     }
     const b = st?.attributes?.brightness;
+    const screenOn = statusFlag(st, 'screen_on');
+    const screensaverActive = statusFlag(st, 'screensaver_active');
     return {
       entity_id: screen.statusEntity,
       state: st?.state ?? null,
       brightness: typeof b === 'number' && Number.isFinite(b) ? b : null,
       brightnessPct: statusBrightnessPct(screen.statusEntity, st, screen.brightnessMax),
+      ...(screenOn !== null ? { screenOn } : {}),
+      ...(screensaverActive !== null ? { screensaverActive } : {}),
     };
   }
 
   async function response(screen: ScreenConfig): Promise<SettingsResponse> {
     const saved = store.get(screen.id);
-    const defaults = defaultsFor(d);
+    const defaults = defaultsFor(d, screen);
     const caps = capabilitiesOf(screen);
     return {
       demo: deps.demo,
@@ -215,13 +191,12 @@ export function mountSettingsRoutes(app: Express, deps: SettingsRouteDeps): void
       lastTest.set(screen.id, t);
       const saved = store.get(screen.id);
       if (action === 'brightness') {
-        const brightness = parsed.data.brightness ?? effectiveSettings(saved, defaultsFor(d)).brightness;
+        const brightness = parsed.data.brightness ?? effectiveSettings(saved, defaultsFor(d, screen)).brightness;
         await actions.setBrightness(screen, brightness);
         return res.json({ ok: true, demo: deps.demo, action, brightness });
       }
-      // Screen-on after the cycle: an explicit / saved brightness only; never
-      // force the 100% default (the device keeps its own brightness).
-      const onBrightness = parsed.data.brightness ?? saved.brightness ?? null;
+      // Screen-on after the cycle: saved brightness, else this screen's default.
+      const onBrightness = saved.brightness ?? defaultsFor(d, screen).brightness;
       // Runs ~10 s: answer right away, finish in the background.
       cycling.add(screen.id);
       void actions

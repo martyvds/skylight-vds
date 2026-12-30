@@ -212,7 +212,11 @@ house3d_lights_entity: ""
 # brightness_key: data key the brightness is sent under. FreeKiosk
 # rest_commands use "value" (the default), NOT "brightness".
 # brightness_max: the 0-100 slider is scaled to 0..brightness_max (default 100).
-# status_entity: optional, shown read-only in Settings (state + brightness attribute).
+# default_brightness: brightness 0-100 when nothing is saved in Settings.
+#   Set globally here and/or per screen; saved Settings always win.
+# status_entity: optional, shown read-only in Settings. Reads the attributes
+#   screen_brightness (0-100), screen_on and screensaver_active.
+default_brightness: 100
 screens:
   - id: kitchen
     label: Kitchen
@@ -228,6 +232,7 @@ screens:
     brightness_key: value
     screen_on_service: rest_command.hallway_screen_on
     screen_off_service: rest_command.hallway_screen_off
+    # default_brightness: 70   # optional override for this screen
 
 # --- Package detected pill (0.1.10) -----------------------------------------
 # Recommended: a persistent input_boolean.* helper owned by Home Assistant.

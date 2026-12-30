@@ -64,11 +64,13 @@ describe('setpoint math', () => {
     expect(clampSetpoint(120, lim)).toBe(90);
   });
 
-  it('range: each end steps and clamps, low never passes high', () => {
+  it('range: each end steps and clamps, keeping 2 °F between low and high', () => {
     expect(stepRange(66, 72, 'low', 1, lim)).toEqual({ low: 67, high: 72 });
     expect(stepRange(66, 72, 'high', -1, lim)).toEqual({ low: 66, high: 71 });
-    expect(stepRange(70, 70, 'low', 1, lim)).toEqual({ low: 70, high: 70 });
-    expect(stepRange(70, 70, 'high', -1, lim)).toEqual({ low: 70, high: 70 });
+    expect(stepRange(70, 72, 'low', 1, lim)).toEqual({ low: 70, high: 72 });
+    expect(stepRange(70, 72, 'high', -1, lim)).toEqual({ low: 70, high: 72 });
+    expect(stepRange(70, 71, 'low', 1, lim)).toEqual({ low: 70, high: 71 });
+    expect(stepRange(70, 71, 'low', -1, lim)).toEqual({ low: 69, high: 71 });
     expect(stepRange(50, 90, 'low', -1, lim)).toEqual({ low: 50, high: 90 });
     expect(stepRange(50, 90, 'high', 1, lim)).toEqual({ low: 50, high: 90 });
   });
@@ -168,12 +170,24 @@ describe('ClimateController', () => {
     expect(send).toHaveBeenCalledWith({ service: 'set_temperature', target_temp_low: 67, target_temp_high: 71 });
 
     const b = controller();
-    b.c.observe({ ...DUAL(), target_temp_low: 70, target_temp_high: 71 });
+    b.c.observe({ ...DUAL(), target_temp_low: 69, target_temp_high: 71 });
     b.c.stepRange('low', 1);
     b.c.stepRange('low', 1);
-    expect(b.c.state.setpoint).toEqual({ kind: 'range', low: 71, high: 71 });
+    expect(b.c.state.setpoint).toEqual({ kind: 'range', low: 69, high: 71 });
     b.c.stepRange('high', -1);
-    expect(b.c.state.setpoint).toEqual({ kind: 'range', low: 71, high: 71 });
+    expect(b.c.state.setpoint).toEqual({ kind: 'range', low: 69, high: 71 });
+  });
+
+  it('dual setpoint in Celsius keeps 1 °C between low and high', () => {
+    const { c } = controller();
+    c.setUnit('°C');
+    c.observe({ ...DUAL(), min_temp: 10, max_temp: 35, target_temp_low: 20, target_temp_high: 22 });
+    c.stepRange('low', 1);
+    expect(c.state.setpoint).toEqual({ kind: 'range', low: 21, high: 22 });
+    c.stepRange('low', 1);
+    expect(c.state.setpoint).toEqual({ kind: 'range', low: 21, high: 22 });
+    c.stepRange('high', -1);
+    expect(c.state.setpoint).toEqual({ kind: 'range', low: 21, high: 22 });
   });
 
   it('steppers follow the mode: single only in heat / cool, range only in heat_cool, none when off', () => {
@@ -276,6 +290,26 @@ describe('Climate card', () => {
     if (data?.thermostat) k?.controller.observe(data.thermostat);
     return renderToStaticMarkup(<ClimateBody data={data} controls={k} sensorsConfigured={4} />);
   };
+
+  it('off with a null temperature shows Off and no stepper', () => {
+    for (const over of [
+      { hvac_mode: 'off', temperature: null, setpoint_kind: 'none' as const },
+      { hvac_mode: 'off', temperature: null, setpoint_kind: undefined },
+    ]) {
+      for (const controls of [true, false]) {
+        const html = body({ ...demoClimate(), thermostat: T(over), sensors: [] }, controls);
+        expect(html).not.toContain('data-stepper=');
+        expect(html).toMatch(/>Off</);
+      }
+    }
+  });
+
+  it('disables the dual stepper buttons at the minimum gap', () => {
+    const t = { ...DUAL(), target_temp_low: 70, target_temp_high: 72 };
+    const html = body({ ...demoClimate(), unit: '°F', thermostat: t, sensors: [] });
+    expect(html).toMatch(/<button[^>]*aria-label="Raise heat setpoint"[^>]*disabled=""|<button[^>]*disabled=""[^>]*aria-label="Raise heat setpoint"/);
+    expect(html).toMatch(/<button[^>]*aria-label="Lower cool setpoint"[^>]*disabled=""|<button[^>]*disabled=""[^>]*aria-label="Lower cool setpoint"/);
+  });
 
   it('is hidden when climate_card is unset or empty', () => {
     expect(climateCardConfigured({ climateCard: null })).toBe(false);

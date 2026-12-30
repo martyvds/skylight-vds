@@ -169,17 +169,9 @@ interface CardsProps {
   testMsg: string | null;
 }
 
-/**
- * Brightness the slider shows: the saved value, else the tablet's actual
- * brightness from its status entity (not saved until the user moves the
- * slider), else the effective default (100).
- */
+/** Brightness the slider shows: the saved value, else the effective default. */
 export function shownBrightness(data: Pick<SettingsData, 'settings' | 'effective' | 'status'>): { value: number; fromDevice: boolean } {
-  if (data.settings.brightness !== null) return { value: data.effective.brightness, fromDevice: false };
-  const pct = data.status?.brightnessPct;
-  if (typeof pct === 'number' && Number.isFinite(pct)) {
-    return { value: Math.max(0, Math.min(100, Math.round(pct))), fromDevice: true };
-  }
+  if (data.settings.brightness !== null) return { value: data.settings.brightness, fromDevice: false };
   return { value: data.effective.brightness, fromDevice: false };
 }
 
@@ -310,9 +302,20 @@ function SettingsCards({ data, save, flush, runTest, testMsg }: CardsProps) {
               <div className="glass-chip px-3 py-2 text-sm">
                 <div className="text-[11px] font-semibold uppercase tracking-wide text-white/45">Tablet status</div>
                 <div className="mt-1 flex items-baseline justify-between gap-2 text-white/85">
-                  <span className="truncate">{data.status.state ?? 'unknown'}</span>
-                  {data.status.brightness !== null && (
-                    <span className="shrink-0 tabular-nums text-white/60">brightness {data.status.brightness}</span>
+                  <span className="truncate">
+                    {typeof data.status.screenOn === 'boolean'
+                      ? data.status.screenOn
+                        ? 'Screen on'
+                        : 'Screen off'
+                      : (data.status.state ?? 'unknown')}
+                    {data.status.screensaverActive ? ' · screensaver' : ''}
+                  </span>
+                  {(data.status.brightnessPct ?? data.status.brightness) != null && (
+                    <span className="shrink-0 tabular-nums text-white/60">
+                      {typeof data.status.brightnessPct === 'number'
+                        ? `brightness ${data.status.brightnessPct}%`
+                        : `brightness ${data.status.brightness}`}
+                    </span>
                   )}
                 </div>
               </div>

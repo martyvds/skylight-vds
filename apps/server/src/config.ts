@@ -239,6 +239,8 @@ const screenItem = z.object({
       .default('value'),
   ),
   brightness_max: z.preprocess(intOpt, z.number().int().min(1).max(255).default(100)),
+  /** Overrides the global default_brightness for this screen (saved settings still win). */
+  default_brightness: z.preprocess(intOpt, z.number().int().min(0).max(100).optional()),
   screen_on_service: z.preprocess(blank, z.string().optional()),
   screen_off_service: z.preprocess(blank, z.string().optional()),
   /** Read-only state shown in Settings (never controllable). */
@@ -248,6 +250,8 @@ const screenItem = z.object({
 const rawSchema = z.object({
   title: z.preprocess(blank, z.string().default('Family Dashboard')),
   perfMode: z.boolean().default(false),
+  /** Brightness used by scheduled screen-on and undim when the screen has no saved brightness. */
+  default_brightness: z.preprocess(intOpt, z.number().int().min(0).max(100).default(100)),
   defaultView: z.preprocess(
     (v) => (v === 'dashboard' ? 'home' : blank(v)),
     z.enum(VIEW_IDS).default('home'),
@@ -419,6 +423,8 @@ export interface ScreenConfig {
   brightness: ServiceTarget | null;
   brightnessKey: string;
   brightnessMax: number;
+  /** Resolved default: per-screen override, else global default_brightness. */
+  defaultBrightness?: number;
   screenOn: ServiceTarget | null;
   screenOff: ServiceTarget | null;
   statusEntity: string | null;
@@ -453,6 +459,7 @@ export const HELPER_KEYS: readonly HelperKey[] = [
 
 export interface DashboardConfig {
   title: string;
+  defaultBrightness?: number;
   perfMode: boolean;
   defaultView: ViewId;
   weather: { entity_id: string; forecast: 'daily' | 'hourly' | 'twice_daily' } | null;
@@ -711,6 +718,7 @@ export function normalizeConfig(raw: unknown): DashboardConfig {
       brightness: svc(sc.brightness_service, 'brightness_service'),
       brightnessKey: sc.brightness_key,
       brightnessMax: sc.brightness_max,
+      defaultBrightness: sc.default_brightness ?? c.default_brightness,
       screenOn: svc(sc.screen_on_service, 'screen_on_service'),
       screenOff: svc(sc.screen_off_service, 'screen_off_service'),
       statusEntity: sc.status_entity ?? null,
@@ -723,6 +731,7 @@ export function normalizeConfig(raw: unknown): DashboardConfig {
       brightness: null,
       brightnessKey: 'value',
       brightnessMax: 100,
+      defaultBrightness: c.default_brightness,
       screenOn: null,
       screenOff: null,
       statusEntity: null,
@@ -730,6 +739,7 @@ export function normalizeConfig(raw: unknown): DashboardConfig {
   }
 
   return {
+    defaultBrightness: c.default_brightness,
     title: c.title,
     perfMode: c.perfMode,
     defaultView: c.defaultView,

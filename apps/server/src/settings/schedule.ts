@@ -6,7 +6,7 @@
 import type { DashboardConfig, ScreenConfig } from '../config.js';
 import type { ScreenSettings } from './store.js';
 
-/** Brightness restored after dimming / screen-on when none is saved. */
+/** Default brightness when neither a per-screen nor a global default is configured. */
 export const DEFAULT_BRIGHTNESS = 100;
 
 export interface EffectiveSettings {
@@ -40,9 +40,13 @@ export function capabilitiesOf(s: ScreenConfig): Capabilities {
 }
 
 /** What each setting falls back to when not overridden. */
-export function defaultsFor(d: Pick<DashboardConfig, 'screensaver'>): EffectiveSettings {
+/** Saved brightness wins (resolved in effectiveSettings); these are the saved-value fallbacks. */
+export function defaultsFor(
+  d: Pick<DashboardConfig, 'screensaver'> & Partial<Pick<DashboardConfig, 'defaultBrightness'>>,
+  screen?: Pick<ScreenConfig, 'defaultBrightness'>,
+): EffectiveSettings {
   return {
-    brightness: DEFAULT_BRIGHTNESS,
+    brightness: screen?.defaultBrightness ?? d.defaultBrightness ?? DEFAULT_BRIGHTNESS,
     screensaverIntervalSeconds: d.screensaver.intervalSeconds,
     screensaverIdleMinutes: d.screensaver.idleMinutes,
     dimLevel: null,
@@ -142,17 +146,7 @@ export function inDimWindow(minute: number, eff: EffectiveSettings, caps: Capabi
   return eff.dimLevel !== null && caps.brightness && inWindow(minute, eff.dimStart, eff.dimEnd);
 }
 
-/** Brightness the screen should have at `minute` while it is on (dim level inside the dim window). */
-export function targetBrightness(minute: number, eff: EffectiveSettings, caps: Capabilities): number {
-  return inDimWindow(minute, eff, caps) ? eff.dimLevel! : eff.brightness;
-}
-
-/**
- * Brightness to send with a screen-on (morning on, startup reconciliation,
- * screen cycle test): the dim level inside the dim window, else the saved
- * brightness, else null = leave the device's brightness alone (never force
- * the 100% default).
- */
+/** Brightness for this time: the dim level inside an active dim window, else the effective brightness. */
 export function screenOnBrightness(
   minute: number,
   saved: Pick<ScreenSettings, 'brightness'>,
@@ -160,7 +154,7 @@ export function screenOnBrightness(
   caps: Capabilities,
 ): number | null {
   if (inDimWindow(minute, eff, caps)) return eff.dimLevel!;
-  return saved.brightness ?? null;
+  return saved.brightness ?? eff.brightness;
 }
 
 /**
@@ -196,29 +190,31 @@ export function eventsAt(minute: number, eff: EffectiveSettings, caps: Capabilit
 }
 
 export interface ReconcileTarget {
-  /** 'off' = ensure off; 'on' = run the morning-on sequence; null = leave the power alone. */
+  /** 'off' = ensure off; 'on' = turn the screen on; null = leave the power alone. */
   power: 'off' | 'on' | null;
   /** Brightness to set (null = leave it). Not set when power is 'on' (the sequence sets it). */
   brightness: number | null;
 }
 
 /**
- * Startup reconciliation: inside the off window ensure off; otherwise, when
- * the morning screen-on is enabled, ensure on (brightness: see screenOnBrightness).
- * Without a power action, brightness is only set when it is relevant: a dim
- * level or a saved brightness exists (otherwise the device keeps its own
- * auto-brightness).
+ * Startup reconciliation: inside the off window ensure off. Outside it, turn
+ * the screen on only when the status entity explicitly reports screen_on
+ * false and morning screen-on is enabled. Otherwise leave power alone and
+ * set brightness only when the device reading differs from the desired one.
  */
 export function reconcileTarget(
   minute: number,
   saved: ScreenSettings,
   eff: EffectiveSettings,
   caps: Capabilities,
+  screenOn: boolean | null = null,
+  deviceBrightness: number | null = null,
 ): ReconcileTarget {
   if (inOffWindow(minute, eff, caps)) return { power: 'off', brightness: null };
-  if (eff.screenOnEnabled && caps.screenOn) return { power: 'on', brightness: null };
-  if (caps.brightness && (eff.dimLevel !== null || saved.brightness !== null)) {
-    return { power: null, brightness: targetBrightness(minute, eff, caps) };
-  }
-  return { power: null, brightness: null };
+  if (screenOn === false && eff.screenOnEnabled && caps.screenOn) return { power: 'on', brightness: null };
+  // Setting brightness may light a screen that is off.
+  if (screenOn === false) return { power: null, brightness: null };
+  if (!caps.brightness || deviceBrightness === null) return { power: null, brightness: null };
+  const want = screenOnBrightness(minute, saved, eff, caps);
+  return { power: null, brightness: want !== null && want !== deviceBrightness ? want : null };
 }

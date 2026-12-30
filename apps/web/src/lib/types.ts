@@ -192,6 +192,8 @@ export interface SettingsData {
     brightness: number | null;
     /** Tablet's actual brightness 0-100 (null = unknown). Optional for older servers. */
     brightnessPct?: number | null;
+    screenOn?: boolean | null;
+    screensaverActive?: boolean | null;
   } | null;
   updatedAt: string | null;
   applyError?: string;

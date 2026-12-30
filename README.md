@@ -99,7 +99,8 @@ List items use `entity_id` (the legacy `entity` key still works as an alias).
 | `screensaver_interval_seconds` | seconds per photo (default 15) |
 | `screensaver_quiet_start`, `screensaver_quiet_end`, `screensaver_quiet_mode` | quiet hours (default 22:00–06:00, may wrap midnight): `clock` = dimmed clock only (default), `dim` = dimmed photos, `off` |
 | `house3d_path` | 3D tab: absolute path of a self-contained three.js HTML model inside `/share` or the HA config folder (`/homeassistant`, `/config`), e.g. `/share/skylight/house.html` (default empty). Never sent to the browser |
-| `screens` | wall tablets for the Settings tab and the server-side schedule: `{ id, label, brightness_service?, brightness_key? (default value), brightness_max? (default 100), screen_on_service?, screen_off_service?, status_entity? }` (default `[]`; a `default` screen always exists). See below |
+| `screens` | wall tablets for the Settings tab and the server-side schedule: `{ id, label, brightness_service?, brightness_key? (default value), brightness_max? (default 100), default_brightness?, screen_on_service?, screen_off_service?, status_entity? }` (default `[]`; a `default` screen always exists). See below |
+| `default_brightness` | brightness 0-100 used when a screen has no saved brightness (default 100); each screen can override it with its own `default_brightness` |
 | `package_entity`, `package_alert_hours`, `package_event_types` | Package detected pill: preferably a persistent `input_boolean.*` helper (also `switch.*` or `binary_sensor.*`); secondary mode `event.*`, with hours a detection stays shown (default 0 = until tapped) and allowed `event_type` values (default `[]` = any) |
 | `house3d_lights_entity` | 3D tab: any on/off entity mirrored onto the model's Lights toggle (`#lit` or `[data-lights-toggle]`, state in `aria-pressed`). Read-only (default empty) |
 
@@ -157,7 +158,7 @@ climate_controls: true                # bool, default true; false = status-only
 - **Steppers follow the current mode.** `heat` and `cool` always use the
   single `temperature`; `heat_cool` always uses two steppers (Heat / Cool)
   for `target_temp_low` / `target_temp_high`, which are sent together with
-  low never passing high; `off` shows no setpoint. Values of the other kind
+  low at least 2 °F (1 °C) below high; `off` shows no setpoint. Values of the other kind
   that a thermostat keeps around (e.g. stale low / high in heat) are ignored.
   The BFF rejects a setpoint type that doesn't match the current mode.
   Setpoint buttons pause while a mode change is in flight. All buttons are at
@@ -235,25 +236,28 @@ screens:
 - **No services?** That screen's hardware controls are disabled and Settings
   says **Not connected to this tablet yet**. Screensaver timing still works.
 - **Brightness** turns off the tablet's auto-brightness. That is expected.
-  With no saved brightness the slider starts at the tablet's actual
-  brightness when `status_entity` reports one (a `brightness` attribute,
-  0-255 for `light.*`, else scaled by `brightness_max`; or the state of a
-  brightness sensor, e.g. unit `%`), else at 100. That starting value is not
-  saved until you move the slider.
-- **Morning on** calls `screen_on_service`, then sets the brightness only when
-  one is saved (or the dim level when inside the dim window). With no saved
-  brightness it leaves the brightness alone (0.1.11; it used to force 100). A
-  screen turned off by zeroing its brightness needs a saved brightness to
-  light up again. **Night off** calls `screen_off_service`. The **Screen off
-  for 10s, then on** test and the startup reconciliation follow the same rule.
+  The effective brightness is the brightness saved in Settings for that screen,
+  otherwise the screen's own `default_brightness`, otherwise the add-on's global
+  `default_brightness` (default 100). The Settings slider shows this effective
+  value; moving it saves a value for the screen.
+- **Tablet status** reads the optional `status_entity` attributes
+  `screen_brightness` (0-100), `screen_on` and `screensaver_active`, and shows the
+  live reading in Settings. A light's `brightness` attribute and brightness
+  sensors are still supported as a fallback.
+- **Morning on** calls `screen_on_service`, then sets the effective brightness
+  (or the dim level when inside the dim window). When the dim window ends, the
+  effective brightness is restored. **Night off** calls `screen_off_service`.
+  The **Screen off for 10s, then on** test uses the same effective brightness.
 - **Schedule.** The add-on runs the schedule itself, so it works with no
   browser open. It checks every minute in the Home Assistant time zone (else
   `TZ`, else the system zone). Windows may cross midnight (e.g. off 23:00, on
   06:30). Fired minutes are saved, so a restart within the same minute does
   not fire again. On startup each screen is brought to the state the schedule
-  implies: off inside the off window, otherwise on (when morning-on is enabled),
-  plus the dim or normal brightness when a dim level or saved brightness exists.
-  The log shows `[scheduler] started (tz=…, screens=N)` at startup.
+  implies: inside the off window it is turned off. Outside it, the screen is
+  turned on only when `screen_on` is explicitly `false` and morning-on is enabled.
+  Outside that case power is left alone, and brightness is sent only when the
+  device reports a brightness different from the desired one (saved brightness
+  wins). The log records each screen's startup decision.
   **Off wins:** if screen-off and dimming fall in the same minute, or a dim edge
   falls while the screen is scheduled off, no brightness is sent, because
   setting a brightness can light the screen again. Dimming runs only when a dim

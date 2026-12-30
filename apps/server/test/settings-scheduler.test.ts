@@ -79,19 +79,24 @@ describe('reconcileTarget', () => {
   it('inside the off window (across midnight) ensures off', () => {
     expect(reconcileTarget(m('02:00'), saved, eff(), ALL)).toEqual({ power: 'off', brightness: null });
   });
-  it('outside the off window with screen-on enabled ensures on', () => {
-    expect(reconcileTarget(m('12:00'), saved, eff(), ALL)).toEqual({ power: 'on', brightness: null });
+  it('outside the off window turns the screen on only when the device reports it off', () => {
+    expect(reconcileTarget(m('12:00'), saved, eff(), ALL)).toEqual({ power: null, brightness: null });
+    expect(reconcileTarget(m('12:00'), saved, eff(), ALL, true)).toEqual({ power: null, brightness: null });
+    expect(reconcileTarget(m('12:00'), saved, eff(), ALL, false)).toEqual({ power: 'on', brightness: null });
+    expect(reconcileTarget(m('12:00'), saved, eff({ screenOnEnabled: false }), ALL, false)).toEqual({ power: null, brightness: null });
+    expect(reconcileTarget(m('02:00'), saved, eff(), ALL, false)).toEqual({ power: 'off', brightness: null });
   });
-  it('without power actions applies dim or normal brightness only when relevant', () => {
+  it('without power actions applies dim or effective brightness only when the reading differs', () => {
     const e = eff({ screenOffEnabled: false, screenOnEnabled: false });
-    expect(reconcileTarget(m('22:00'), saved, e, ALL)).toEqual({ power: null, brightness: 20 });
-    expect(reconcileTarget(m('12:00'), saved, e, ALL)).toEqual({ power: null, brightness: 80 });
-    expect(reconcileTarget(m('12:00'), saved, { ...e, dimLevel: null }, ALL)).toEqual({ power: null, brightness: null });
-    expect(reconcileTarget(m('12:00'), { ...saved, brightness: 80 }, { ...e, dimLevel: null }, ALL)).toEqual({
+    expect(reconcileTarget(m('22:00'), saved, e, ALL, true, 80)).toEqual({ power: null, brightness: 20 });
+    expect(reconcileTarget(m('12:00'), saved, e, ALL, true, 40)).toEqual({ power: null, brightness: 80 });
+    expect(reconcileTarget(m('12:00'), saved, e, ALL, true, 80)).toEqual({ power: null, brightness: null });
+    expect(reconcileTarget(m('12:00'), saved, e, ALL, true, null)).toEqual({ power: null, brightness: null });
+    expect(reconcileTarget(m('12:00'), { ...saved, brightness: 30 }, { ...e, dimLevel: null }, ALL, true, 80)).toEqual({
       power: null,
-      brightness: 80,
+      brightness: 30,
     });
-    expect(reconcileTarget(m('22:00'), saved, e, { ...ALL, brightness: false })).toEqual({ power: null, brightness: null });
+    expect(reconcileTarget(m('22:00'), saved, e, { ...ALL, brightness: false }, true, 80)).toEqual({ power: null, brightness: null });
   });
   it('a disabled morning-on never turns the screen off at noon', () => {
     expect(reconcileTarget(m('12:00'), saved, eff({ screenOnEnabled: false }), ALL).power).toBeNull();
@@ -175,11 +180,11 @@ describe('Scheduler', () => {
     }
   });
 
-  it('morning on with no saved brightness only calls screen_on (never forces 100)', async () => {
+  it('morning on with no saved brightness calls screen_on, then the default brightness', async () => {
     const s = setup(null, '2026-03-02T11:30:05Z'); // 06:30 NY
     s.store.update('kitchen', { screenOnEnabled: true, screenOnTime: '06:30' });
     expect(await s.scheduler.tick()).toEqual(['screen_on']);
-    expect(s.calls).toEqual(['kitchen_screen_on']);
+    expect(s.calls).toEqual(['kitchen_screen_on', 'kitchen_brightness=100']);
   });
 
   it('morning on inside the dim window still uses the configured dim level', async () => {
@@ -189,16 +194,15 @@ describe('Scheduler', () => {
     expect(s.calls).toEqual(['kitchen_screen_on', 'kitchen_brightness=10']);
   });
 
-  it('startup reconciliation with no saved brightness turns the screen on without a brightness', async () => {
+  it('startup reconciliation without a status reading does not turn the screen on or change brightness', async () => {
     const s = setup(null, '2026-03-02T17:00:00Z'); // 12:00 NY
     s.store.update('kitchen', { screenOffEnabled: true, screenOffTime: '23:00', screenOnEnabled: true, screenOnTime: '06:30' });
     await s.scheduler.reconcile();
-    expect(s.calls).toEqual(['kitchen_screen_on']);
-    s.store.update('kitchen', { brightness: 55 });
+    expect(s.calls).toEqual([]);
     const t = setup(null, '2026-03-02T17:00:00Z');
     t.store.update('kitchen', { screenOnEnabled: true, screenOnTime: '06:30', brightness: 55 });
     await t.scheduler.reconcile();
-    expect(t.calls).toEqual(['kitchen_screen_on', 'kitchen_brightness=55']);
+    expect(t.calls).toEqual([]);
   });
 
   it('logs "[scheduler] started" with the time zone and screen count (no services)', async () => {
@@ -220,7 +224,7 @@ describe('Scheduler', () => {
     }
   });
 
-  it('dims at dim start and restores the saved brightness (default 100) at dim end', async () => {
+  it('dims at dim start and restores the default brightness at dim end', async () => {
     const s = setup(null, '2026-03-02T03:00:00Z'); // 22:00 NY = quiet start default
     s.store.update('kitchen', { dimLevel: 15 });
     expect(await s.scheduler.tick()).toEqual(['dim']);
@@ -243,7 +247,7 @@ describe('Scheduler', () => {
     expect(s.calls).toEqual(['kitchen_screen_off']);
   });
 
-  it('reconciles on startup: outside the window runs the morning sequence (dim level inside the dim window)', async () => {
+  it('reconciles on startup inside the dim window without a reading: no action', async () => {
     const s = setup(null, '2026-03-02T02:30:00Z'); // 21:30 NY
     s.store.update('kitchen', {
       screenOffEnabled: true,
@@ -254,7 +258,7 @@ describe('Scheduler', () => {
       dimStart: '21:00',
     });
     await s.scheduler.reconcile();
-    expect(s.calls).toEqual(['kitchen_screen_on', 'kitchen_brightness=25']);
+    expect(s.calls).toEqual([]);
   });
 
   it('reconcile marks the current minute so the first tick does not repeat it', async () => {

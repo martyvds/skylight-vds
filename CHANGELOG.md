@@ -3,6 +3,23 @@
 All notable changes to this project. The Home Assistant add-on changelog
 shown in the HA UI lives in [`ha-addon/CHANGELOG.md`](ha-addon/CHANGELOG.md).
 
+## 0.1.12
+
+- **Startup no longer wakes a screen that is already on.** Outside the night
+  window, the add-on turns a screen on at startup only when its `status_entity`
+  reports `screen_on: false` and morning-on is enabled. Brightness is sent only
+  when the reported brightness differs. Each decision is logged.
+- **Default brightness.** New add-on option `default_brightness` (0-100,
+  default 100) and an optional `default_brightness` per screen. The brightness
+  saved in Settings always wins. Morning-on and the end of dimming apply the
+  effective brightness.
+- **Settings** read `screen_brightness`, `screen_on` and `screensaver_active`
+  from `status_entity`. The slider shows the saved or effective default
+  brightness; Tablet status shows the live reading.
+- **Climate Control** keeps at least 2 °F (1 °C) between the low and high
+  setpoints in Auto (heat/cool), and shows Off without a stepper when the
+  thermostat is off.
+
 ## 0.1.11
 
 - **Home To-do card → list buttons.** The Home card keeps the list buttons

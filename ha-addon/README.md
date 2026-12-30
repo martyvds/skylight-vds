@@ -324,22 +324,28 @@ screens:
 - **No services?** That screen's hardware controls are disabled and Settings
   says **Not connected to this tablet yet**. Screensaver timing still works.
 - **Brightness** turns off the tablet's auto-brightness. That is expected.
-  With no saved brightness the slider starts at the tablet's current
-  brightness from `status_entity` (if it reports one), else 100; that value
-  isn't saved until you move the slider.
-- **Morning on** calls `screen_on_service`, then sets the brightness only if
-  one is saved (or the dim level inside the dim window); otherwise the
-  tablet keeps its own brightness. A screen turned off by zeroing its
-  brightness needs a saved brightness to light up again. **Night off** calls
-  `screen_off_service`. The **Screen off for 10s, then on** test and the
-  startup check follow the same rule.
+  The effective brightness is the brightness saved in Settings for that screen,
+  otherwise the screen's own `default_brightness`, otherwise the add-on's global
+  `default_brightness` (default 100). The Settings slider shows this effective
+  value; moving it saves a value for the screen.
+- **Tablet status** reads the optional `status_entity` attributes
+  `screen_brightness` (0-100), `screen_on` and `screensaver_active`, and shows the
+  live reading in Settings. A light's `brightness` attribute and brightness
+  sensors are still supported as a fallback.
+- **Morning on** calls `screen_on_service`, then sets the effective brightness
+  (or the dim level when inside the dim window). When the dim window ends, the
+  effective brightness is restored. **Night off** calls `screen_off_service`.
+  The **Screen off for 10s, then on** test uses the same effective brightness.
 - **Schedule.** The add-on runs the schedule itself, so it works with no
   browser open. It checks every minute in the Home Assistant time zone (else
   `TZ`, else the system zone). Windows may cross midnight (e.g. off 23:00, on
   06:30). Fired minutes are saved, so a restart within the same minute does
   not fire again. On startup each screen is brought to the state the schedule
-  implies: off inside the off window, otherwise on (when morning-on is enabled),
-  plus the dim or normal brightness when a dim level or saved brightness exists.
+  implies: inside the off window it is turned off. Outside it, the screen is
+  turned on only when `screen_on` is explicitly `false` and morning-on is enabled.
+  Outside that case power is left alone, and brightness is sent only when the
+  device reports a brightness different from the desired one (saved brightness
+  wins). The log records each screen's startup decision.
   **Off wins:** if screen-off and dimming fall in the same minute, or a dim edge
   falls while the screen is scheduled off, no brightness is sent, because
   setting a brightness can light the screen again. Dimming runs only when a dim
