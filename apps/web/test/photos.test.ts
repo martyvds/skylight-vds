@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { loadNearbyThumbnails, startThumbnailFallback, swipeAction, SWIPE_MIN_PX, thumbnailLoading, thumbnailRetryUrl, viewerReducer } from '../src/lib/photos';
+import { loadNearbyThumbnails, startThumbnailFallback, swipeAction, SWIPE_MIN_PX, thumbnailLoading, nextThumbnailAttempt, THUMB_RETRY_DELAYS_MS, thumbnailUrl, viewerReducer } from '../src/lib/photos';
 
 describe('photo viewer navigation', () => {
   const closed = { index: null, count: 5 };
@@ -30,6 +30,18 @@ describe('photo viewer navigation', () => {
     expect(viewerReducer(open, { type: 'count', count: 3 })).toEqual({ index: 2, count: 3 });
     expect(viewerReducer(open, { type: 'count', count: 0 })).toEqual({ index: null, count: 0 });
     expect(viewerReducer(closed, { type: 'count', count: 8 })).toEqual({ index: null, count: 8 });
+  });
+
+  it('next/prev step over photos that failed to load; close when all failed', () => {
+    const open = { index: 1, count: 5 };
+    const bad = new Set([2, 3]);
+    const skip = (i: number) => bad.has(i);
+    expect(viewerReducer(open, { type: 'next', skip }).index).toBe(4);
+    expect(viewerReducer({ index: 4, count: 5 }, { type: 'prev', skip }).index).toBe(1);
+    expect(viewerReducer({ index: 0, count: 5 }, { type: 'prev', skip }).index).toBe(4);
+    expect(viewerReducer(open, { type: 'next', skip: () => true }).index).toBeNull();
+    // Only the open photo is good: stays put.
+    expect(viewerReducer(open, { type: 'next', skip: (i) => i !== 1 })).toBe(open);
   });
 });
 
@@ -92,10 +104,19 @@ describe('thumbnail loading and fallbacks', () => {
     expect(thumbnailLoading(24, 500)).toBe('lazy');
   });
 
-  it('retries a failed thumbnail only once, keeping the thumbnail size', () => {
-    expect(thumbnailRetryUrl('api/screensaver/photo/a?size=thumb', false)).toBe('api/screensaver/photo/a?size=thumb&retry=1');
-    expect(thumbnailRetryUrl('api/screensaver/photo/a', false)).toBe('api/screensaver/photo/a?retry=1');
-    expect(thumbnailRetryUrl('api/screensaver/photo/a?size=thumb', true)).toBeNull();
+  it('retry schedule: thumbnail after 2 s, again after 6 s, then the full-size URL, then give up', () => {
+    vi.stubGlobal('document', { baseURI: 'http://dash.local/app/' });
+    expect(THUMB_RETRY_DELAYS_MS).toEqual([2000, 6000]);
+    expect(thumbnailUrl('abc')).toBe('http://dash.local/app/api/screensaver/photo/abc?size=thumb');
+    expect(nextThumbnailAttempt('abc', 1)).toEqual({ url: 'http://dash.local/app/api/screensaver/photo/abc?size=thumb&retry=1', delayMs: 2000 });
+    expect(nextThumbnailAttempt('abc', 2)).toEqual({ url: 'http://dash.local/app/api/screensaver/photo/abc?size=thumb&retry=2', delayMs: 6000 });
+    // Full size: same URL as the viewer (no size=thumb), loaded right away.
+    expect(nextThumbnailAttempt('abc', 3)).toEqual({ url: 'http://dash.local/app/api/screensaver/photo/abc', delayMs: 0 });
+    expect(nextThumbnailAttempt('abc', 4)).toBeNull();
+    expect(nextThumbnailAttempt('abc', 9)).toBeNull();
+    // Every attempt URL is distinct, so a failed response is never reused.
+    const urls = [thumbnailUrl('abc'), ...[1, 2, 3].map((n) => nextThumbnailAttempt('abc', n)!.url)];
+    expect(new Set(urls).size).toBe(4);
   });
 
   it('after 1.5 seconds promotes nearby thumbnails without any IntersectionObserver', () => {

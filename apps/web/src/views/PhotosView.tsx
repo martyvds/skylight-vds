@@ -4,13 +4,13 @@ import { PhotoIcon, PlayIcon } from '../components/Icons';
 import { PhotoViewer } from '../components/PhotoViewer';
 import { useScreensaver } from '../components/Screensaver';
 import {
+  nextThumbnailAttempt,
   startThumbnailFallback,
-  THUMB_RETRY_MS,
   thumbnailLoading,
-  thumbnailRetryUrl,
+  thumbnailUrl,
   viewerReducer,
 } from '../lib/photos';
-import { photoUrl } from '../lib/screensaver';
+import { badPhotos } from '../lib/screensaver';
 import type { ScreensaverData } from '../lib/types';
 import type { ViewProps } from './registry';
 
@@ -25,8 +25,10 @@ const Tile = memo(function Tile({
   loading: 'eager' | 'lazy';
   onOpen: (index: number) => void;
 }) {
-  const base = photoUrl(id, 'thumb');
-  const [retried, setRetried] = useState(false);
+  // Failed loads so far; the retry schedule lives in nextThumbnailAttempt.
+  const [failures, setFailures] = useState(0);
+  const [src, setSrc] = useState(() => thumbnailUrl(id));
+  const [hidden, setHidden] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
     () => () => {
@@ -36,10 +38,19 @@ const Tile = memo(function Tile({
     [],
   );
   const onError = useCallback(() => {
-    if (thumbnailRetryUrl(base, retried) === null || timer.current !== null) return;
-    timer.current = setTimeout(() => setRetried(true), THUMB_RETRY_MS);
-  }, [base, retried]);
-  const retry = retried ? thumbnailRetryUrl(base, false) : null;
+    if (timer.current !== null) return;
+    const n = failures + 1;
+    const next = nextThumbnailAttempt(id, n);
+    setFailures(n);
+    if (!next) {
+      setHidden(true); // leave the tile background, never the broken-image icon
+      return;
+    }
+    timer.current = setTimeout(() => {
+      timer.current = null;
+      setSrc(next.url);
+    }, next.delayMs);
+  }, [id, failures]);
   return (
     <button
       type="button"
@@ -47,15 +58,17 @@ const Tile = memo(function Tile({
       className="pressable relative aspect-square min-h-[48px] overflow-hidden rounded-xl bg-white/5"
       aria-label={"Open photo " + (index + 1)}
     >
-      <img
-        src={retry ?? base}
-        alt=""
-        loading={retried ? 'eager' : loading}
-        decoding="async"
-        draggable={false}
-        onError={onError}
-        className="absolute inset-0 h-full w-full object-cover"
-      />
+      {!hidden && (
+        <img
+          src={src}
+          alt=""
+          loading={failures > 0 ? 'eager' : loading}
+          decoding="async"
+          draggable={false}
+          onError={onError}
+          className="absolute inset-0 h-full w-full object-cover"
+        />
+      )}
     </button>
   );
 });
@@ -93,6 +106,10 @@ export function PhotosView(_props: ViewProps) {
   }, [hasPhotos, photos.length]);
 
   const open = useCallback((index: number) => dispatch({ type: 'open', index }), []);
+  const skip = (i: number) => {
+    const p = photos[i];
+    return !p || badPhotos.has(p.id);
+  };
 
   if (!data) {
     return (
@@ -142,8 +159,12 @@ export function PhotosView(_props: ViewProps) {
         <PhotoViewer
           photos={photos}
           index={viewer.index}
-          onNext={() => dispatch({ type: 'next' })}
-          onPrev={() => dispatch({ type: 'prev' })}
+          onNext={() => dispatch({ type: 'next', skip })}
+          onPrev={() => dispatch({ type: 'prev', skip })}
+          onFailed={(id) => {
+            badPhotos.mark(id);
+            dispatch({ type: 'next', skip });
+          }}
           onClose={() => dispatch({ type: 'close' })}
         />
       )}

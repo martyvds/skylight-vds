@@ -12,6 +12,8 @@ interface PhotoViewerProps {
   onNext: () => void;
   onPrev: () => void;
   onClose: () => void;
+  /** The open photo failed to load: the parent marks it bad and moves on. */
+  onFailed: (id: string) => void;
 }
 
 /**
@@ -21,7 +23,7 @@ interface PhotoViewerProps {
  * night, and below the screensaver (z-50), which still starts after the
  * idle timeout: every touch here counts as activity.
  */
-export function PhotoViewer({ photos, index, onNext, onPrev, onClose }: PhotoViewerProps) {
+export function PhotoViewer({ photos, index, onNext, onPrev, onClose, onFailed }: PhotoViewerProps) {
   const photo = photos[index];
   const start = useRef<{ x: number; y: number; id: number } | null>(null);
 
@@ -74,7 +76,7 @@ export function PhotoViewer({ photos, index, onNext, onPrev, onClose }: PhotoVie
         start.current = null;
       }}
     >
-      <LetterboxedPhoto key={photo.id} id={photo.id} label={`Photo ${index + 1}`} />
+      <LetterboxedPhoto key={photo.id} id={photo.id} label={`Photo ${index + 1}`} onError={() => onFailed(photo.id)} />
       <div className="pointer-events-none absolute left-6 top-5 rounded-full bg-black/40 px-3 py-1 text-sm tabular-nums text-white/80">
         {index + 1} / {photos.length}
       </div>

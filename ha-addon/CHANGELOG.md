@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.9
+
+### Fixed
+
+- Photos tab thumbnails that showed a broken-image icon. The add-on now
+  retries slow or failing photo downloads, refreshes expired album links,
+  and builds a thumbnail from the full photo when needed. Failed tiles retry
+  in the background and then fall back to the full-size photo, so they no
+  longer show a broken image. The slideshow and the photo viewer skip a
+  photo that fails to load.
+
 ## 0.1.8
 
 ### Fixed

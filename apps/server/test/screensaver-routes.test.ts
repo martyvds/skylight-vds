@@ -243,7 +243,7 @@ describe('GET /api/screensaver + photo proxy', () => {
     expect(JSON.stringify(r.body)).not.toContain(TOKEN);
   });
 
-  it('album photos are proxied by opaque id; upstream failures are 502, odd formats 415', async () => {
+  it('album photos are proxied by opaque id; upstream failures are 503, odd formats 415', async () => {
     const config = runtimeFor(normalizeConfig({ screensaver_album_url: ALBUM }));
     let body: Buffer = jpegOf(1600, 1200);
     const f = vi.fn(async () => new Response(body, { headers: { 'content-type': 'image/jpeg' } }));
@@ -253,6 +253,7 @@ describe('GET /api/screensaver + photo proxy', () => {
       listAlbum: async () => listing(3),
       fetchImpl: f as unknown as FetchLike,
       log: () => undefined,
+      retryDelaysMs: [0, 0],
     });
     await screensaver.refresh();
     const app = createApp({ config, ha: mockHaWith([]), screensaver });
@@ -266,6 +267,9 @@ describe('GET /api/screensaver + photo proxy', () => {
     body = Buffer.from('\0\0\0\x18ftypheic\0\0\0\0', 'binary');
     expect((await request(app).get(`/api/screensaver/photo/${r.body.photos[1].id}`)).status).toBe(415);
     f.mockImplementation(async () => new Response('', { status: 500 }));
-    expect((await request(app).get(`/api/screensaver/photo/${r.body.photos[2].id}`)).status).toBe(502);
+    const failed = await request(app).get(`/api/screensaver/photo/${r.body.photos[2].id}`);
+    expect(failed.status).toBe(503);
+    expect(failed.headers['retry-after']).toBe('2');
+    expect(failed.headers['cache-control']).toBe('no-store');
   });
 });

@@ -15,6 +15,7 @@ import { conditionLabel, round } from '../lib/format';
 import { useHelpers } from '../lib/helpers';
 import {
   attachTapSwallow,
+  badPhotos,
   DEFAULT_SCREENSAVER,
   driftOffset,
   formatClock12,
@@ -191,10 +192,14 @@ interface SlideState {
 /**
  * Shuffled crossfade. Only the upcoming photo is preloaded (one Image
  * object); the outgoing slide unmounts once its fade ends, which drops its
- * <img> elements so WebView 95 can release the decoded bitmaps.
+ * <img> elements so WebView 95 can release the decoded bitmaps. A photo
+ * that fails to preload or display is marked bad (lib/screensaver.ts
+ * BadPhotos) and skipped; a broken image is never left on screen.
  */
 function Slideshow({ photos, intervalMs }: { photos: ScreensaverPhoto[]; intervalMs: number }) {
-  const ids = useMemo(() => photos.map((p) => p.id), [photos]);
+  const [badEpoch, setBadEpoch] = useState(0);
+  // badEpoch: re-filter after a failure.
+  const ids = useMemo(() => badPhotos.filter(photos.map((p) => p.id)), [photos, badEpoch]);
   const byId = useMemo(() => new Map(photos.map((p) => [p.id, p])), [photos]);
   const order = useRef<ShuffleOrder | null>(null);
   if (order.current === null) order.current = new ShuffleOrder(ids);
@@ -202,35 +207,83 @@ function Slideshow({ photos, intervalMs }: { photos: ScreensaverPhoto[]; interva
     const first = order.current!.next();
     return { slides: first ? [{ id: first, key: 0, shown: true }] : [] };
   });
+  const stateRef = useRef(state);
+  stateRef.current = state;
   const seq = useRef(1);
 
   useEffect(() => {
     order.current!.setIds(ids);
   }, [ids]);
 
+  const markBad = useCallback((id: string) => {
+    badPhotos.mark(id);
+    order.current!.remove(id);
+    setBadEpoch((e) => e + 1);
+  }, []);
+
+  // The shown photo failed: replace it right away (no fade) with the next good one.
+  const onSlideError = useCallback(
+    (id: string) => {
+      markBad(id);
+      const slides = stateRef.current.slides;
+      const current = slides.length ? slides[slides.length - 1]! : null;
+      if (!current || current.id !== id) {
+        setState((s) => ({ slides: s.slides.filter((x) => x.id !== id) }));
+        return;
+      }
+      const next = order.current!.next();
+      const key = seq.current++;
+      setState({ slides: next ? [{ id: next, key, shown: true }] : [] });
+    },
+    [markBad],
+  );
+
   const currentId = state.slides.length ? state.slides[state.slides.length - 1]!.id : null;
+
+  // Slideshow emptied by failures but photos became available again (album refresh).
+  useEffect(() => {
+    if (currentId || ids.length === 0) return;
+    const next = order.current!.next();
+    if (next) setState({ slides: [{ id: next, key: seq.current++, shown: true }] });
+  }, [currentId, ids]);
 
   useEffect(() => {
     if (!currentId || ids.length < 2) return;
     let cancelled = false;
     let loaded = false;
     let due = false;
-    const nextId = order.current!.next();
-    if (!nextId || nextId === currentId) return;
+    let nextId: string | null = null;
     const pre = new Image();
     const advance = () => {
-      if (cancelled) return;
+      if (cancelled || !nextId) return;
       const key = seq.current++;
+      const id = nextId;
       setState((s) => ({
-        slides: [...s.slides.slice(-1), { id: nextId, key, shown: false }],
+        slides: [...s.slides.slice(-1), { id, key, shown: false }],
       }));
     };
-    pre.onload = pre.onerror = () => {
-      loaded = true;
-      if (due) advance();
+    // Bounded: each failure removes a photo from the order.
+    let tries = ids.length;
+    const preload = () => {
+      nextId = order.current!.next();
+      if (!nextId || nextId === currentId || tries-- <= 0) {
+        nextId = null;
+        return;
+      }
+      pre.onload = () => {
+        loaded = true;
+        if (due) advance();
+      };
+      pre.onerror = () => {
+        if (cancelled || !nextId) return;
+        badPhotos.mark(nextId);
+        order.current!.remove(nextId);
+        preload();
+      };
+      pre.decoding = 'async';
+      pre.src = photoUrl(nextId);
     };
-    pre.decoding = 'async';
-    pre.src = photoUrl(nextId);
+    preload();
     const t = window.setTimeout(() => {
       due = true;
       if (loaded) advance();
@@ -265,7 +318,11 @@ function Slideshow({ photos, intervalMs }: { photos: ScreensaverPhoto[]; interva
         const p = byId.get(s.id);
         return (
           <div key={s.key} className="ss-fade absolute inset-0" style={{ opacity: s.shown ? 1 : 0 }}>
-            <LetterboxedPhoto id={s.id} fit={p ? photoFit(p, screenSize()) : 'contain'} />
+            <LetterboxedPhoto
+              id={s.id}
+              fit={p ? photoFit(p, screenSize()) : 'contain'}
+              onError={() => onSlideError(s.id)}
+            />
           </div>
         );
       })}
@@ -286,22 +343,42 @@ export function LetterboxedPhoto({
   id,
   label,
   fit = 'contain',
+  onError,
 }: {
   id: string;
   label?: string;
   fit?: 'cover' | 'contain';
+  /** The main image failed (the caller moves on); the blur fill just hides itself. */
+  onError?: () => void;
 }) {
+  const [failed, setFailed] = useState(false);
+  const [blurFailed, setBlurFailed] = useState(false);
   return (
     <div className="absolute inset-0 overflow-hidden bg-black">
-      <img src={photoUrl(id, 'blur')} alt="" aria-hidden="true" className="ss-fill" draggable={false} />
+      {!blurFailed && (
+        <img
+          src={photoUrl(id, 'blur')}
+          alt=""
+          aria-hidden="true"
+          className="ss-fill"
+          draggable={false}
+          onError={() => setBlurFailed(true)}
+        />
+      )}
       <div className="absolute inset-0 bg-black/35" />
-      <img
-        src={photoUrl(id)}
-        alt={label ?? ''}
-        className={`absolute inset-0 h-full w-full ${fit === 'cover' ? 'object-cover' : 'object-contain'}`}
-        decoding="async"
-        draggable={false}
-      />
+      {!failed && (
+        <img
+          src={photoUrl(id)}
+          alt={label ?? ''}
+          className={`absolute inset-0 h-full w-full ${fit === 'cover' ? 'object-cover' : 'object-contain'}`}
+          decoding="async"
+          draggable={false}
+          onError={() => {
+            setFailed(true);
+            onError?.();
+          }}
+        />
+      )}
     </div>
   );
 }

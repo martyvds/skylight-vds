@@ -14,6 +14,7 @@ import {
   screensaverLook,
   shuffle,
   ShuffleOrder,
+  BadPhotos,
   SWALLOW_TAIL_MS,
   todayHighLow,
 } from '../src/lib/screensaver';
@@ -93,6 +94,33 @@ describe('shuffled slideshow order', () => {
     p.next();
     p.setIds(['c']);
     expect(p.next()).toBe('c');
+  });
+
+  it('remove() drops a failed photo from the set and the current round', () => {
+    const o = new ShuffleOrder(['a', 'b', 'c'], () => 0);
+    o.next();
+    o.remove('b');
+    o.remove('c');
+    const seen = new Set(Array.from({ length: 6 }, () => o.next()));
+    expect([...seen]).toEqual(['a']);
+    o.remove('a');
+    expect(o.next()).toBeNull();
+  });
+});
+
+describe('BadPhotos (failed photos are skipped)', () => {
+  it('marks, filters and expires after the TTL', () => {
+    let t = 0;
+    const b = new BadPhotos(1000, () => t);
+    expect(b.has('x')).toBe(false);
+    b.mark('x');
+    expect(b.has('x')).toBe(true);
+    expect(b.filter(['w', 'x', 'y'])).toEqual(['w', 'y']);
+    t = 999;
+    expect(b.has('x')).toBe(true);
+    t = 1000;
+    expect(b.has('x')).toBe(false);
+    expect(b.filter(['x'])).toEqual(['x']);
   });
 });
 

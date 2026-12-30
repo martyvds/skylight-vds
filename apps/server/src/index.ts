@@ -38,6 +38,7 @@ async function main() {
   const screensaver = new ScreensaverService({
     album: ss.album,
     demo: config.demo,
+    prewarm: true,
     disk: ss.album
       ? new DiskCache(resolveCacheDir(), { maxEntries: 4000, maxBytes: 400 * 1024 * 1024 }, (m) => console.warn(m))
       : null,

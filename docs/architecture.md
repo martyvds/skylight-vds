@@ -429,8 +429,14 @@ other one is tried, so either link works for either kind of album.
   `*.icloud.com` or `*.cdn-apple.com`. Requests time out after 20 s.
 - The list refreshes every 30 min. A failed refresh keeps the last good
   list (`error: "unreachable"` / `"not_found"`). Apple asset URLs expire, so a
-  401/403/404/410 on a download triggers one early list refresh (at most once a
-  minute) and a retry.
+  401/403/404/410 on a download joins a running list refresh or starts one
+  (coalesced: at most one per burst and one per minute) and always retries
+  once with whatever URL the listing then has.
+- Origin downloads: at most 4 at a time, deduped per id + size. Transient
+  failures (network, timeout, 429, 5xx, or a 200 that isn't image bytes) are
+  retried twice more after 300 ms and 900 ms. After each successful refresh
+  the first 120 thumbnails are pre-warmed in the background (2 workers, same
+  download limit).
 - Logs carry counts and HTTP statuses only (`[screensaver] album: 120 photos
   (cloudkit)`), never URLs, tokens or names.
 
@@ -446,7 +452,15 @@ other one is tried, so either link works for either kind of album.
   that already fits and isn't rotated is passed through), `thumb` ~320 px,
   `blur` = 48 px with a 3-pass box blur, stretched by the browser as the
   letterbox fill (no CSS `filter`, so no GPU blur). PNG/WebP/GIF pass
-  through; HEIC or unknown data → 415.
+  through; HEIC → 415.
+- `thumb` / `blur` that fail to download or decode fall back to the `full`
+  derivative, resized here (or served as-is when it can't be resized but is
+  a browser image). Failures answer `503` + `Retry-After: 2` +
+  `Cache-Control: no-store` (415 / 404 also `no-store`) and are never
+  cached in memory or on disk. Ids that fail permanently (unsupported format
+  for every derivative) are left out of `GET /api/screensaver` for the rest
+  of the process. Disk cache hits that aren't image bytes are ignored and
+  refetched.
 - Caches: memory LRU (300 entries / 48 MB) and disk LRU (4000 files /
   400 MB, index rebuilt from mtimes on start) in `SCREENSAVER_CACHE_DIR`, else
   `/data/screensaver-cache` when `/data/options.json` exists or `/data` is
@@ -472,7 +486,9 @@ other one is tried, so either link works for either kind of album.
   (no photos); dimmed clock (quiet + `clock`, or quiet without photos).
 - Slideshow: shuffled (`ShuffleOrder`: each photo once per round, no repeat
   across rounds), 1.4 s opacity crossfade (instant in perf mode), only the
-  next photo preloaded, the outgoing slide unmounts after its fade. Each slide
+  next photo preloaded, the outgoing slide unmounts after its fade. A photo
+  that fails to preload or display is marked bad (`BadPhotos`, 30 min) and
+  skipped right away; the viewer steps over bad photos the same way. Each slide
   sits over the blur fill: `object-fit: cover` for near-16:9 landscape photos
   (`photoFit`, aspect within 0.72–1.4× the screen's), `contain` for portrait
   and odd ratios. Overlay (`ClockOverlay`): bottom-left, 44 px in, three
@@ -492,7 +508,9 @@ other one is tried, so either link works for either kind of album.
   tiles. Every tile renders an image with the thumbnail source. The first 24 load
   eagerly; the rest use native lazy loading, with a timer and scroll fallback
   that measure against the grid's scroll container. A failed
-  thumbnail retries once. The viewer
+  thumbnail retries after 2 s, then 6 s, then loads the full-size image
+  (`nextThumbnailAttempt`); if that fails too the `<img>` is removed so the
+  tile shows its background, never a broken-image icon. The viewer
   (`components/PhotoViewer.tsx`, portal, z-30: under night dim and the
   screensaver) has swipe (`swipeAction`, >= 50 px, mostly horizontal), arrow
   buttons, close, arrow keys / Escape, wrap-around (`viewerReducer`) and

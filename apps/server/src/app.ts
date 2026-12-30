@@ -30,8 +30,8 @@ import { HaError, type HaClient, type HaState, type TodoStatus } from './ha/type
 import { resolveCalendarRange } from './calendarRange.js';
 import { fetchForecastWithFallback, mergeForecastDaily, type ForecastTypeCache } from './weather.js';
 import { isAllowedPictureType, MAX_PICTURE_BYTES, pictureVersion } from './picture.js';
-import { ImageError, type PhotoSize } from './screensaver/image.js';
-import { PHOTO_ID_RE, ScreensaverService } from './screensaver/service.js';
+import type { PhotoSize } from './screensaver/image.js';
+import { PHOTO_ID_RE, PhotoUnavailableError, ScreensaverService } from './screensaver/service.js';
 import { mountHouse3dRoutes } from './house3d/routes.js';
 
 /**
@@ -490,8 +490,13 @@ export function createApp({
       try {
         img = await screensaver.getPhoto(id, size);
       } catch (err) {
-        if (err instanceof ImageError) return res.status(415).json({ error: 'unsupported image' });
-        return res.status(502).json({ error: 'photo unavailable' });
+        // Failures are never cacheable: the next request tries the origin again.
+        res.setHeader('Cache-Control', 'no-store');
+        const kind = err instanceof PhotoUnavailableError ? err.kind : 'unavailable';
+        if (kind === 'unsupported') return res.status(415).json({ error: 'unsupported image' });
+        if (kind === 'gone') return res.status(404).json({ error: 'photo not found' });
+        res.setHeader('Retry-After', '2');
+        return res.status(503).json({ error: 'photo unavailable' });
       }
       if (!img) return res.status(404).json({ error: 'photo not found' });
       res.setHeader('Content-Type', img.contentType);
