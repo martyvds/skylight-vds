@@ -82,6 +82,10 @@ screensaver_quiet_end: "06:00"
 screensaver_quiet_mode: clock    # clock | dim | off
 house3d_path: ""                 # 3D tab model, e.g. /share/skylight/house.html (empty = none)
 house3d_lights_entity: ""        # entity that drives the model's Lights toggle (empty = none)
+screens: []                      # wall tablets for the Settings tab + schedule (see "Settings tab" below)
+package_entity: ""               # event.* / binary_sensor.* for the Package detected pill (empty = none)
+package_alert_hours: 0
+package_event_types: []
 ```
 
 **Home view.** Weather sits top left with the **Security** card under it
@@ -227,11 +231,107 @@ states (unknown, unavailable) leave the model alone. The entity is
 read-only here: the 3D tab never switches your real lights.
 
 The `active_view` input_select should have exactly the options `Home`,
-`Calendar`, `Chores`, `Cameras`, `Controls`. Photos and 3D are local to the
-tablet and are never written to the helper.
+`Calendar`, `Chores`, `Cameras`, `Controls`. Photos, 3D and Settings are
+local to the tablet and are never written to the helper.
 
 Only the entities listed here are ever shown, streamed over `/ws`, or
 controllable through the dashboard (see [Security](../docs/architecture.md#security)).
+
+## Settings tab, screens and schedule (0.1.10)
+
+The **Settings** tab (gear icon, last in the rail, above Dim) edits settings
+**per screen**: screen brightness (applied live), screensaver photo interval
+and idle minutes (they override `screensaver_interval_seconds` /
+`screensaver_idle_minutes` for that screen, with **Reset to default**, and
+apply live over the WebSocket), a night **dim level** with dim start / end
+(default: the screensaver quiet hours), and a nightly **screen off** / morning
+**screen on** time, each with its own toggle. Settings is local to the tablet
+and is never written to the `active_view` helper.
+
+List your tablets in `screens`. Each kiosk opens the dashboard with
+`?screen=<id>` in its start URL, for example
+`http://homeassistant.local:8099/?screen=kitchen`. The id is saved in the
+browser's localStorage (`skylight-dashboard:screen`), so later reloads
+without the parameter keep it. Without a parameter or saved id the screen is
+`default`. An id that is not in `screens` also falls back to `default`,
+which always exists even if you don't list it.
+
+```yaml
+screens:
+  - id: kitchen
+    label: Kitchen
+    brightness_service: rest_command.kitchen_brightness
+    brightness_key: value          # FreeKiosk rest_commands use "value", NOT "brightness"
+    brightness_max: 100            # the 0-100 slider is scaled to 0..brightness_max
+    screen_on_service: rest_command.kitchen_screen_on
+    screen_off_service: rest_command.kitchen_screen_off
+    status_entity: sensor.kitchen_tablet_brightness   # optional, shown read-only
+  - id: hallway
+    label: Hallway
+    brightness_service: rest_command.hallway_brightness
+    brightness_key: value
+    screen_on_service: rest_command.hallway_screen_on
+    screen_off_service: rest_command.hallway_screen_off
+```
+
+- **Services.** `button.<x>` is pressed, `switch.<x>` is turned on,
+  `number.<x>` gets `set_value` with `{ entity_id, value }`, and anything else
+  is called as `domain.service` (e.g. a `rest_command`) with
+  `{ <brightness_key>: <scaled value> }` for brightness and no data for
+  on / off. Strings must match `^[a-z_]+\.[a-z0-9_]+$`; invalid ones are
+  logged at startup and treated as not configured. Only the add-on server calls
+  them, through the Home Assistant API (`/core/api/services/<domain>/<service>`
+  under the Supervisor). The browser only learns *whether* each service exists.
+- **API keys.** Kiosk API keys (e.g. FreeKiosk's) belong in the HA
+  `rest_command` definitions (or `secrets.yaml`), never in the add-on options
+  or the browser.
+- **No services?** That screen's hardware controls are disabled and Settings
+  says **Not connected to this tablet yet**. Screensaver timing still works.
+- **Brightness** turns off the tablet's auto-brightness. That is expected.
+- **Morning on** calls `screen_on_service`, then sets the brightness (the
+  saved one, default 100, or the dim level when inside the dim window). A
+  screen turned off by zeroing its brightness stays dark after a screen-on
+  call alone. **Night off** calls `screen_off_service`. The **Screen off for
+  10s, then on** test runs off, waits 10 s, then the same on sequence.
+- **Schedule.** The add-on runs the schedule itself, so it works with no
+  browser open. It checks every minute in the Home Assistant time zone (else
+  `TZ`, else the system zone). Windows may cross midnight (e.g. off 23:00, on
+  06:30). Fired minutes are saved, so a restart within the same minute does
+  not fire again. On startup each screen is brought to the state the schedule
+  implies: off inside the off window, otherwise on (when morning-on is enabled),
+  plus the dim or normal brightness when a dim level or saved brightness exists.
+  **Off wins:** if screen-off and dimming fall in the same minute, or a dim edge
+  falls while the screen is scheduled off, no brightness is sent, because
+  setting a brightness can light the screen again. Dimming runs only when a dim
+  level is set. The **Dim** button in the rail still toggles the `night_dim`
+  helper overlay exactly as before.
+- **Persistence.** Settings, the scheduler's last-fired markers and the
+  package pill markers are saved in `/data/settings.json` (`SETTINGS_PATH`
+  overrides it; when `/data` isn't writable the OS temp dir is used). Writes
+  are atomic (temp file, fsync, rename). A corrupt file is logged and replaced
+  by defaults.
+
+## Package detected pill (0.1.10)
+
+Set `package_entity` to show a gently pulsing red **Package detected** pill in
+the header (static with reduced motion or perf mode), also on the
+screensaver. A tap dismisses it on every screen.
+
+```yaml
+package_entity: event.front_door_package   # or a binary_sensor.*
+package_alert_hours: 0                     # 0 = until tapped; 1-168 expires after that many hours
+package_event_types: [package_detected]    # event.* only; [] = any event_type
+```
+
+- **`event.*`**: the state is the time of the last detection (it never clears
+  by itself). The pill shows while that time is valid, newer than the last
+  dismissal or expiry. If `package_alert_hours` is greater than 0, it must also be newer than that many hours; 0 means it stays until tapped. When
+  `package_event_types` is set, the `event_type` attribute must be listed.
+  An expired detection is saved as expired, so reloads never re-flash it.
+- **`binary_sensor.*`**: the pill shows while it is `on` (until dismissed;
+  it comes back the next time the sensor turns on).
+- `unknown` / `unavailable` / invalid states never show the pill. The entity
+  is read-only.
 
 ## Ingress and direct access
 
@@ -250,6 +350,10 @@ controllable through the dashboard (see [Security](../docs/architecture.md#secur
   Make sure `homeassistant_api: true` is in place (it is by default) and restart.
 - Calendar or to-do cards show **Offline**: check the add-on log. A
   misspelled entity id makes HA return 404 for that entity.
+- Settings says **Not connected to this tablet yet**: that screen has no
+  `brightness_service` / `screen_on_service` / `screen_off_service`, or the
+  strings are invalid (the log shows `[config] screens[...]`). Scheduled and
+  test actions are logged as `[screens] <id>: <action>`.
 - After an HA Core restart the dashboard reconnects on its own, retrying every
   1–8 s. The log shows `[ha] disconnected; reconnecting in …ms` followed by
   `[ha] connected`.

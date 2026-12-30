@@ -1,5 +1,14 @@
 import type { ReactNode } from 'react';
-import { CalendarIcon, CameraIcon, CubeIcon, HomeIcon, ListCheckIcon, PhotoIcon, SlidersIcon } from '../components/Icons';
+import {
+  CalendarIcon,
+  CameraIcon,
+  CubeIcon,
+  GearIcon,
+  HomeIcon,
+  ListCheckIcon,
+  PhotoIcon,
+  SlidersIcon,
+} from '../components/Icons';
 import type { UiConfig, ViewId } from '../lib/types';
 import { CalendarView } from './CalendarView';
 import { CamerasView } from './CamerasView';
@@ -8,6 +17,7 @@ import { ControlsView } from './ControlsView';
 import { DashboardView } from './DashboardView';
 import { FloorplanView } from './FloorplanView';
 import { PhotosView } from './PhotosView';
+import { SettingsView } from './SettingsView';
 
 export interface ViewProps {
   config: UiConfig;
@@ -32,6 +42,8 @@ export const VIEWS: ViewDef[] = [
   { id: 'photos', label: 'Photos', option: null, icon: (s) => <PhotoIcon size={s} />, component: PhotosView },
   { id: 'controls', label: 'Controls', option: 'Controls', icon: (s) => <SlidersIcon size={s} />, component: ControlsView },
   { id: 'floorplan', label: '3D', option: null, icon: (s) => <CubeIcon size={s} />, component: FloorplanView },
+  // Local-only and always last: never written to the active_view helper.
+  { id: 'settings', label: 'Settings', option: null, icon: (s) => <GearIcon size={s} />, component: SettingsView },
 ];
 
 /** Accepts current ids plus the legacy `dashboard` alias. */

@@ -30,9 +30,11 @@ import {
   todayHighLow,
 } from '../lib/screensaver';
 import type { ScreensaverData, ScreensaverPhoto, ScreensaverSettings, UiConfig, WeatherData } from '../lib/types';
+import { usePackage } from '../lib/package';
+import { useScreenSettings } from '../lib/screenSettings';
 import { useResource } from '../lib/useResource';
 import { useNow } from './Header';
-import { WeatherIcon } from './Icons';
+import { PackageIcon, WeatherIcon } from './Icons';
 
 interface ScreensaverContextValue {
   /** GET /api/screensaver (null while loading). Shared with the Photos tab. */
@@ -72,7 +74,21 @@ export function useScreensaver(): ScreensaverContextValue {
 export function ScreensaverProvider({ config, children }: { config: UiConfig; children: ReactNode }) {
   const r = useResource<ScreensaverData>('api/screensaver', { intervalMs: 10 * 60_000, fallback: demoScreensaver });
   const data = r.data;
-  const settings: ScreensaverSettings = data ?? config.screensaver ?? DEFAULT_SCREENSAVER;
+  const base: ScreensaverSettings = data ?? config.screensaver ?? DEFAULT_SCREENSAVER;
+  // This screen's Settings-tab overrides (live over /ws) win over the add-on options.
+  const { timing } = useScreenSettings();
+  const settings = useMemo<ScreensaverSettings>(
+    () =>
+      timing
+        ? {
+            enabled: base.enabled,
+            quiet: base.quiet,
+            idleMinutes: timing.idleMinutes,
+            intervalSeconds: timing.intervalSeconds,
+          }
+        : base,
+    [base, timing],
+  );
   const { values } = useHelpers();
 
   const ctrl = useRef<ScreensaverController | null>(null);
@@ -178,6 +194,19 @@ function ScreensaverOverlay({
       ) : (
         <ClockOverlay config={config} now={now} opacity={look === 'dim-clock' ? 0.4 : 0.7} />
       )}
+      <ScreensaverPackageBadge />
+    </div>
+  );
+}
+
+/** Not interactive (taps dismiss the screensaver); dismiss from the header pill. */
+function ScreensaverPackageBadge() {
+  const { active } = usePackage();
+  if (!active) return null;
+  return (
+    <div className="pkg-pill pointer-events-none absolute right-8 top-8 flex h-[44px] items-center gap-2 rounded-full px-4 text-[16px] font-semibold text-white">
+      <PackageIcon size={20} />
+      Package detected
     </div>
   );
 }

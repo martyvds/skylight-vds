@@ -1,6 +1,6 @@
 {
   "name": "skylight-dashboard",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "private": true,
   "description": "Dark glassmorphism family dashboard for a repurposed Skylight Calendar, powered by Home Assistant.",
   "license": "MIT",

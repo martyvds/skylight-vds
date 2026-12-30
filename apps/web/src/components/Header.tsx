@@ -3,8 +3,9 @@ import { useBffReachable } from '../lib/connectivity';
 import { formatLongDate, formatTime } from '../lib/format';
 import { useHelpers } from '../lib/helpers';
 import { useLive } from '../lib/LiveContext';
+import { usePackage } from '../lib/package';
 import type { UiConfig } from '../lib/types';
-import { NoteIcon, UtensilsIcon } from './Icons';
+import { NoteIcon, PackageIcon, UtensilsIcon } from './Icons';
 import { Presence } from './Presence';
 
 interface HeaderProps {
@@ -43,6 +44,7 @@ export function Header({ title, demo, perfMode, config }: HeaderProps) {
       </div>
       {config && <Presence config={config} />}
       <div className="flex min-w-0 flex-1 items-center justify-center gap-2">
+        <PackagePill />
         {values.dinner_tonight && (
           <HeaderChip icon={<UtensilsIcon size={16} />} label="Dinner tonight" text={values.dinner_tonight} tone="amber" />
         )}
@@ -91,6 +93,25 @@ export function HeaderChip({
         <span className="truncate text-[15px] font-medium leading-[20px] text-white">{text}</span>
       </span>
     </div>
+  );
+}
+
+/** Flashing red pill while a package detection is active; a tap dismisses it on every screen. */
+export function PackagePill() {
+  const { active, dismiss } = usePackage();
+  if (!active) return null;
+  return (
+    <button
+      type="button"
+      onClick={dismiss}
+      className="pkg-pill pressable flex h-[52px] min-w-[48px] shrink-0 items-center gap-2 rounded-[14px] pl-3 pr-4 text-[15px] font-semibold text-white"
+      aria-label="Package detected. Tap to dismiss."
+      title="Package detected (tap to dismiss)"
+      data-chip="package"
+    >
+      <PackageIcon size={20} />
+      <span className="whitespace-nowrap">Package detected</span>
+    </button>
   );
 }
 

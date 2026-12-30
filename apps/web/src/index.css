@@ -148,6 +148,74 @@ body {
   }
 }
 
+/*
+ * "Package detected" pill: red with a gentle opacity pulse on a pseudo
+ * layer (compositor only). Static red with reduced motion or perfMode.
+ */
+.pkg-pill {
+  position: relative;
+  background-color: rgba(220, 38, 38, 0.82);
+  border: 1px solid rgba(255, 160, 160, 0.55);
+  box-shadow: 0 6px 18px -8px rgba(220, 38, 38, 0.8);
+}
+.pkg-pill::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  background-color: rgba(255, 255, 255, 0.22);
+  opacity: 0;
+  pointer-events: none;
+  animation: pkg-pulse 1.6s ease-in-out infinite;
+}
+@keyframes pkg-pulse {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pkg-pill::after {
+    animation: none;
+  }
+}
+.perf .pkg-pill::after {
+  animation: none;
+}
+
+/* Settings tab: native range input, large thumb for touch. */
+.range {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 48px;
+  background: transparent;
+}
+.range:disabled {
+  opacity: 0.4;
+}
+.range::-webkit-slider-runnable-track {
+  height: 8px;
+  border-radius: 9999px;
+  background-color: rgba(255, 255, 255, 0.16);
+}
+.range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 32px;
+  height: 32px;
+  margin-top: -12px;
+  border-radius: 9999px;
+  background-color: #c7d2fe;
+  border: 2px solid rgba(255, 255, 255, 0.9);
+}
+.time-input {
+  color-scheme: dark;
+}
+
 /* perfMode: no backdrop blur anywhere; compensate with a more opaque fill. */
 .perf .glass {
   -webkit-backdrop-filter: none;
