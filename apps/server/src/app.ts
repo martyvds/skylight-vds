@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import {
   ACTIVE_VIEW_OPTIONS,
+  climateCardEntities,
   configuredEntities,
   helperEntities,
   objectId,
@@ -26,8 +27,9 @@ import {
   sortEvents,
   type CalendarEventOut,
 } from './format.js';
-import { HaError, type HaClient, type HaState, type TodoStatus } from './ha/types.js';
+import { HaError, type HaClient, type HaCoreConfig, type HaState, type TodoStatus } from './ha/types.js';
 import { resolveCalendarRange } from './calendarRange.js';
+import { formatClimate, resolveTemperatureUnit, validateClimateCall } from './climate.js';
 import { fetchForecastWithFallback, mergeForecastDaily, type ForecastTypeCache } from './weather.js';
 import { isAllowedPictureType, MAX_PICTURE_BYTES, pictureVersion } from './picture.js';
 import type { PhotoSize } from './screensaver/image.js';
@@ -214,17 +216,20 @@ export function createApp({
     return m;
   }
 
-  /** HA time zone (GET /api/config), cached; undefined = server local time. */
-  let tz: { value: string | undefined; at: number } | null = null;
-  async function haTimeZone(): Promise<string | undefined> {
-    if (tz && now() - tz.at < TIME_ZONE_TTL_MS) return tz.value;
+  /** HA core config (GET /api/config: time zone, temperature unit), cached; {} = unknown. */
+  let core: { value: HaCoreConfig; at: number } | null = null;
+  async function haCore(): Promise<HaCoreConfig> {
+    if (core && now() - core.at < TIME_ZONE_TTL_MS) return core.value;
     try {
-      const cfg = await ha.getCoreConfig();
-      tz = { value: cfg.time_zone || undefined, at: now() };
-      return tz.value;
+      core = { value: await ha.getCoreConfig(), at: now() };
+      return core.value;
     } catch {
-      return tz?.value; // retry next request; keep any previous value
+      return core?.value ?? {}; // retry next request; keep any previous value
     }
+  }
+  /** HA time zone; undefined = server local time. */
+  async function haTimeZone(): Promise<string | undefined> {
+    return (await haCore()).time_zone || undefined;
   }
 
   /**
@@ -615,6 +620,46 @@ export function createApp({
       res.setHeader('Content-Security-Policy', "default-src 'none'");
       res.setHeader('Cache-Control', 'private, max-age=300');
       res.send(img.body);
+    }),
+  );
+
+  /* ------------------------------ climate card ------------------------------ */
+
+  const climateIds = climateCardEntities(d);
+
+  /** Thermostat + room sensors for the Home view Climate card. */
+  app.get(
+    '/api/climate',
+    wrap(async (_req, res) => {
+      const [states, cfg] = await Promise.all([statesFor(climateIds), haCore()]);
+      res.json({ demo, ...formatClimate(d.climateCard, d.climateControls, states, cfg.temperature_unit) });
+    }),
+  );
+
+  /**
+   * Climate card controls: only the configured climate_card thermostat, only
+   * climate.set_temperature / climate.set_hvac_mode, strictly validated
+   * against its current state (see climate.ts). Not part of /api/ha/service.
+   */
+  app.post(
+    '/api/climate',
+    wrap(async (req, res) => {
+      const card = d.climateCard;
+      const thermostat = card?.thermostat ?? null;
+      let state: HaState | null = null;
+      let unit = '°C';
+      if (thermostat && d.climateControls) {
+        const [states, cfg] = await Promise.all([statesFor(climateIds), haCore()]);
+        state = states.get(thermostat.entity_id) ?? null;
+        unit = resolveTemperatureUnit(cfg.temperature_unit, state, card!.sensors.map((s) => states.get(s.entity_id)));
+      }
+      const r = validateClimateCall(req.body, { card, controls: d.climateControls, state, unit });
+      if (!r.ok) {
+        log(`[security] climate call rejected (${r.status}): ${r.error}`.replace(/[^\x20-\x7e°]/g, '?').slice(0, 300));
+        return res.status(r.status).json({ error: r.error });
+      }
+      await ha.callService('climate', r.service, r.data);
+      res.json({ ok: true, demo, service: r.service, data: r.data });
     }),
   );
 

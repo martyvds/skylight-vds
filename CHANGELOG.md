@@ -3,6 +3,56 @@
 All notable changes to this project. The Home Assistant add-on changelog
 shown in the HA UI lives in [`ha-addon/CHANGELOG.md`](ha-addon/CHANGELOG.md).
 
+## 0.1.11
+
+- **Home To-do card → list buttons.** The Home card keeps the list buttons
+  (label + open count) but no longer shows items. Buttons wrap onto a second
+  row instead of scrolling sideways. A tap opens the Chores tab with that list
+  selected (accent ring, scrolled into view) through the same path as a tab
+  tap, so the `active_view` sync rules are unchanged; every tap carries a new
+  route nonce, so picking the same list again after going back Home works.
+- **Climate Control card.** New `climate_card` option (`thermostat_entity`,
+  `thermostat_label`, `sensors[] { entity_id, label, humidity_entity }`, up to
+  6) and `climate_controls` (default `true`). The existing `climate` list
+  (Controls tab) is unchanged. Thermostat: current temperature, setpoint
+  -/+ (step from `target_temp_step`, clamped to `min_temp` / `max_temp`,
+  ~1 s debounce, optimistic with rollback), dual low / high steppers in
+  `heat_cool`, mode chips from `hvac_modes`, subtle `hvac_action`,
+  `current_humidity` next to the temperature and a read-only preset label
+  (`preset_mode`; `none` hidden, `going_to_sleep` → "Going to sleep").
+  Steppers follow the current mode (heat / cool: single, heat_cool:
+  low / high, off: none) even when stale attributes of the other kind remain;
+  after a call the card shows what HA reports (thermostat schedules may
+  override the setpoint). Unit from
+  HA core config (`unit_system.temperature`), entity attributes or sensor
+  units. Sensors: 2-column grid with temperature and optional humidity.
+  Degrades gracefully: unset/empty = no card; sensors only = grid only;
+  thermostat not in HA = "Thermostat not connected yet"; unavailable =
+  "Thermostat offline"; sensors "Not connected" vs "Offline". Entities
+  stream over `/ws` (read-only; not in the generic service allowlist).
+- **`GET /api/climate`, `POST /api/climate`.** Dedicated, strictly validated
+  route: only the climate_card thermostat, only `climate.set_temperature`
+  (`temperature` in heat / cool, `target_temp_low` + `target_temp_high` with
+  low <= high in heat_cool, nothing in off)
+  and `climate.set_hvac_mode` (mode from `hvac_modes`), finite numbers within
+  min/max, no extra fields; `403` with `climate_controls: false`, `409` when
+  the thermostat is missing or offline.
+- **Home layout.** Right column: To-do (content height), Climate (content
+  height, may scroll inside), Print Farm (rest). Dense card padding for these
+  three; fits 1280×720 with 4 lists, thermostat + 4 sensors and 2 printers.
+- **Settings.** With no saved brightness the slider starts at the tablet's
+  actual brightness from `status_entity` (`brightnessPct` in
+  `GET /api/settings`: `light.*` 0-255, other `brightness` attributes scaled
+  by `brightness_max`, or a brightness sensor's state), else 100, without
+  saving it. Screen-on paths (morning on, startup reconciliation, the screen
+  cycle test) no longer force brightness 100: without a saved brightness they
+  only call `screen_on_service`. Saved brightness and dim levels still apply.
+- **Scheduler log.** `[scheduler] started (tz=…, screens=N)` on start.
+- **Demo.** Matter-style thermostat: heat, idle, 69°, 34% humidity, setpoint
+  68, preset Home, 40-99 °F, plus 4 bedroom sensors.
+  `DEMO_CLIMATE=none|missing|sensors|offline` previews the other states;
+  `CLIMATE_CONTROLS` overrides `climate_controls`.
+
 ## 0.1.10
 
 - **Settings tab.** New last tab in the rail (gear icon, after 3D, above Dim;

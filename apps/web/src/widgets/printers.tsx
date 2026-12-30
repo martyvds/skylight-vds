@@ -170,7 +170,7 @@ export function PrintersWidget({ config, className }: { config: UiConfig; classN
   });
   const now = useMinuteClock();
   return (
-    <Card title="Print Farm" className={className} status={printers.length > 0 ? r.status : undefined} updatedAt={r.updatedAt}>
+    <Card title="Print Farm" className={className} status={printers.length > 0 ? r.status : undefined} updatedAt={r.updatedAt} dense>
       <PrintersBody configured={printers.length} data={r.data} now={now} />
     </Card>
   );

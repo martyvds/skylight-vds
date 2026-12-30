@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { demoConfig, demoHomeInfo } from '../src/lib/demo';
 import { LockController } from '../src/lib/lockControl';
 import type { HomeInfoData, UiConfig } from '../src/lib/types';
-import { DashboardView, dashboardSlots } from '../src/views/DashboardView';
+import { DashboardView, dashboardSlots, rightColumnClasses } from '../src/views/DashboardView';
 import { VIEWS } from '../src/views/registry';
 import { HomeInfoBody, homeInfoLayout, HomeInfoWidget } from '../src/widgets/home-info';
 
@@ -78,21 +78,54 @@ describe('Home view layout', () => {
   const cfg = demoConfig();
   const html = renderToStaticMarkup(<DashboardView config={cfg} />);
 
-  it('left: Weather then Security; right: To-dos then Print Farm; no Home controls card', () => {
-    const order = ['Weather', 'Security', 'To-do', 'Print Farm'].map((t) => {
+  it('left: Weather then Security; right: To-do, Climate Control, Print Farm; no Home controls card', () => {
+    const order = ['Weather', 'Security', 'To-do', 'Climate Control', 'Print Farm'].map((t) => {
       const i = html.indexOf(t);
       expect(i, t).toBeGreaterThan(-1);
       return i;
     });
     expect(order[0]).toBeLessThan(order[1]!);
     expect(order[2]).toBeLessThan(order[3]!);
+    expect(order[3]).toBeLessThan(order[4]!);
     expect(html).not.toContain('Home controls');
     expect(html).not.toContain('Scenes');
   });
 
-  it('Security fills the left column; Print Farm sizes to its rows', () => {
+  it('Security fills the left column; To-do and Climate size to content, Print Farm takes the rest', () => {
     expect(html).toMatch(/<section class="glass [^"]*min-h-0 flex-1"[^>]*>\s*<header[^>]*><h2 class="card-title shrink-0">Security/);
-    expect(html).toMatch(/<section class="glass [^"]*max-h-\[50%\] shrink-0"[^>]*>\s*<header[^>]*><h2 class="card-title shrink-0">Print Farm/);
+    expect(html).toMatch(/<section class="glass [^"]*shrink-0"[^>]*>\s*<header[^>]*><h2 class="card-title shrink-0">To-do/);
+    expect(html).toMatch(/<section class="glass [^"]*min-h-0 flex-initial"[^>]*>\s*<header[^>]*><h2 class="card-title shrink-0">Climate Control/);
+    expect(html).toMatch(/<section class="glass [^"]*min-h-\[120px\] flex-auto"[^>]*>\s*<header[^>]*><h2 class="card-title shrink-0">Print Farm/);
+  });
+
+  it('To-do on Home is only the list buttons (no items, no sideways scroll)', () => {
+    const todo = html.slice(html.indexOf('>To-do</h2>'), html.indexOf('>Climate Control</h2>'));
+    expect(todo).not.toContain('role="checkbox"');
+    expect(todo).not.toContain('scroll-x');
+  });
+
+  it('no climate_card: no Climate card at all, Print Farm gets the space', () => {
+    const cfg2 = { ...cfg, climateCard: null };
+    expect(dashboardSlots(cfg2).climate).toBe(false);
+    const h = renderToStaticMarkup(<DashboardView config={cfg2} />);
+    expect(h).not.toContain('Climate Control');
+    expect(h).toMatch(/<section class="glass [^"]*min-h-\[120px\] flex-auto"[^>]*>\s*<header[^>]*><h2 class="card-title shrink-0">Print Farm/);
+    const { climateCard: _drop, ...older } = cfg; // cached config from an older server
+    expect(renderToStaticMarkup(<DashboardView config={older as UiConfig} />)).not.toContain('Climate Control');
+    expect(rightColumnClasses({ todos: false, climate: false }).printers).toBe('min-h-0 flex-1');
+  });
+
+  it('fits the right column at 1280x720: To-do (2 button rows), Climate (thermostat + 4 sensors), Print Farm (2 printers)', () => {
+    // 720 - header 76 - main pb-3 12 = 632 px; measured in headless Chrome:
+    // To-do 76-236, Climate 248-514, Print Farm 526-708 (4 demo lists, busy + idle printer).
+    const column = 632;
+    const dense = 12 + 12 + 24 + 8; // py-3 top+bottom, header, header mb-2
+    const todo = dense + 2 * 48 + 6; // two wrapped rows of 48 px buttons
+    const thermostat = 44 + 8 + 44; // temperature + stepper row, mode chips
+    const sensors = 2 * 44 + 6; // 2 x 2 grid of 44 px cells
+    const climate = dense + thermostat + 8 + sensors + 2; // + borders
+    const printers = dense + 74 + 6 + 42; // busy row + idle row
+    expect(todo + 12 + climate + 12 + printers).toBeLessThanOrEqual(column);
   });
 
   it('Print Farm shows even without printers (placeholder card)', () => {

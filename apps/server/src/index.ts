@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { createApp } from './app.js';
 import { loadConfig, type RuntimeConfig } from './config.js';
 import { RealHaClient } from './ha/client.js';
-import { DemoHaClient } from './ha/demo.js';
+import { DemoHaClient, type DemoClimateMode } from './ha/demo.js';
 import type { HaClient } from './ha/types.js';
 import { attachLiveSocket } from './ws.js';
 import { DiskCache, resolveCacheDir } from './screensaver/cache.js';
@@ -26,10 +26,15 @@ function defaultWebDist(): string | null {
 }
 
 export function createHaClient(config: RuntimeConfig): HaClient {
-  if (config.demo) return new DemoHaClient(config.dashboard);
+  if (config.demo) return new DemoHaClient(config.dashboard, { climate: demoClimateMode(process.env.DEMO_CLIMATE) });
   const client = new RealHaClient(config.ha);
   client.start();
   return client;
+}
+
+/** DEMO_CLIMATE=full (default) | sensors | missing | offline | none (see loadConfig for none). */
+function demoClimateMode(v: string | undefined): DemoClimateMode {
+  return v === 'sensors' || v === 'missing' || v === 'offline' ? v : 'full';
 }
 
 async function main() {

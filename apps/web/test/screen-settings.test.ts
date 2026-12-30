@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { LiveClient } from '../src/lib/live';
 import { resolveScreen, SCREEN_KEY } from '../src/lib/screen';
 import type { SettingsData } from '../src/lib/types';
-import { withPatch } from '../src/views/SettingsView';
+import { shownBrightness, withPatch } from '../src/views/SettingsView';
 
 function mem(initial: Record<string, string> = {}) {
   const m = new Map(Object.entries(initial));
@@ -94,5 +94,30 @@ describe('Settings optimistic patch', () => {
     expect(r.effective.screensaverIntervalSeconds).toBe(15);
     expect(r.effective.brightness).toBe(40);
     expect(r.settings.screensaverIntervalSeconds).toBeNull();
+  });
+});
+
+describe('Settings brightness slider start value', () => {
+  const base = (brightness: number | null, status: SettingsData['status']) =>
+    ({
+      settings: { brightness },
+      effective: { brightness: brightness ?? 100 },
+      status,
+    }) as unknown as SettingsData;
+  const status = (brightnessPct: number | null | undefined) => ({ entity_id: 'sensor.tablet_brightness', state: '80', brightness: null, brightnessPct });
+
+  it('saved brightness wins', () => {
+    expect(shownBrightness(base(40, status(80)))).toEqual({ value: 40, fromDevice: false });
+  });
+
+  it('no saved brightness: starts from the tablet reading (not saved)', () => {
+    expect(shownBrightness(base(null, status(80)))).toEqual({ value: 80, fromDevice: true });
+    expect(shownBrightness(base(null, status(0)))).toEqual({ value: 0, fromDevice: true });
+  });
+
+  it('falls back to 100 without a reading or status entity', () => {
+    expect(shownBrightness(base(null, status(null)))).toEqual({ value: 100, fromDevice: false });
+    expect(shownBrightness(base(null, status(undefined)))).toEqual({ value: 100, fromDevice: false });
+    expect(shownBrightness(base(null, undefined))).toEqual({ value: 100, fromDevice: false });
   });
 });

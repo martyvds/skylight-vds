@@ -93,10 +93,10 @@ describe('ha-addon/config.yaml', () => {
     expect(addon.schema.calendars_exclude).toEqual(['str']);
   });
 
-  it('is version 0.1.10 with matching changelog entries and package versions', () => {
-    expect(addon.version).toBe('0.1.10');
+  it('is version 0.1.11 with matching changelog entries and package versions', () => {
+    expect(addon.version).toBe('0.1.11');
     for (const f of ['ha-addon/CHANGELOG.md', 'CHANGELOG.md']) {
-      expect(fs.readFileSync(path.join(ROOT, f), 'utf8'), f).toMatch(/^## 0\.1\.10/m);
+      expect(fs.readFileSync(path.join(ROOT, f), 'utf8'), f).toMatch(/^## 0\.1\.11/m);
     }
     for (const f of ['package.json', 'apps/server/package.json', 'apps/web/package.json']) {
       expect(JSON.parse(fs.readFileSync(path.join(ROOT, f), 'utf8')).version, f).toBe(addon.version);
@@ -150,6 +150,27 @@ describe('ha-addon/config.yaml', () => {
     expect(ex.screens.map((s) => s.id)).toEqual(['kitchen', 'hallway', 'default']);
     expect(ex.screens[0]!.brightnessKey).toBe('value');
     expect(ex.warnings).toEqual([]);
+  });
+
+  it('exposes climate_card (unset by default, old climate list unchanged) and climate_controls (default true)', () => {
+    expect(addon.options.climate_card).toEqual({ thermostat_entity: '', thermostat_label: '', sensors: [] });
+    expect(addon.schema.climate_card).toEqual({
+      thermostat_entity: 'str?',
+      thermostat_label: 'str?',
+      sensors: [{ entity_id: 'str', label: 'str?', humidity_entity: 'str?' }],
+    });
+    expect(addon.options.climate_controls).toBe(true);
+    expect(addon.schema.climate_controls).toBe('bool');
+    expect(addon.schema.climate).toEqual([{ entity_id: 'str', label: 'str?' }]);
+    const c = normalizeConfig(addon.options);
+    expect(c.climateCard).toBeNull();
+    expect(c.climateControls).toBe(true);
+    expect(c.climate.map((x) => x.entity_id)).toEqual(['climate.main_floor']);
+    // The example shows a planned card (thermostat + 4 bedroom sensors).
+    const ex = normalizeConfig(example);
+    expect(ex.climateCard!.thermostat).toEqual({ entity_id: 'climate.home', label: 'Thermostat' });
+    expect(ex.climateCard!.sensors).toHaveLength(4);
+    expect(ex.climateControls).toBe(true);
   });
 
   it('exposes printers (empty by default; label + optional *_entity fields)', () => {

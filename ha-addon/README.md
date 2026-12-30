@@ -67,7 +67,12 @@ cameras:
 lights: [{ entity_id: light.living_room }]
 fans: [{ entity_id: fan.bedroom }]
 media_players: [{ entity_id: media_player.living_room }]
-climate: [{ entity_id: climate.main_floor }]
+climate: [{ entity_id: climate.main_floor }]   # Controls tab (unchanged)
+climate_card:                    # Home view Climate Control card (empty = no card), see below
+  thermostat_entity: ""
+  thermostat_label: ""
+  sensors: []
+climate_controls: true           # false = Climate card is status only
 telemetry_sensors: [{ entity_id: sensor.outdoor_temperature }]
 safety_sensors: [{ entity_id: binary_sensor.smoke_detector }]
 persons: [{ entity_id: person.parent_1 }]
@@ -90,9 +95,40 @@ package_event_types: []
 
 **Home view.** Weather sits top left with the **Security** card under it
 (garage doors, locks and a Safety summary; rename it with
-`home_info_title`). The calendar is in the middle, and To-do and the
-**Print Farm** card are on the right. Scenes, lights and climate are on the
-**Controls** tab (the Home view no longer has a controls card).
+`home_info_title`). The calendar is in the middle. On the right: a compact
+**To-do** card with one button per list (label + open count; a tap opens the
+Chores tab with that list selected), the **Climate Control** card (only when
+`climate_card` is set) and the **Print Farm** card. Scenes, lights and the
+`climate` list are on the **Controls** tab.
+
+**Climate Control card (0.1.11).** Separate from `climate` (which keeps its
+shape and feeds the Controls tab):
+
+```yaml
+climate_card:
+  thermostat_entity: climate.home     # optional
+  thermostat_label: Thermostat        # optional
+  sensors:                            # list, up to 6
+    - entity_id: sensor.bedroom_1_temperature
+      label: Bedroom 1
+      humidity_entity: sensor.bedroom_1_humidity   # optional
+climate_controls: true                # bool, default true; false = status-only
+```
+
+The thermostat shows its current temperature (and humidity, if reported),
+the setpoint with - / + (steps by `target_temp_step`, else 1, clamped to
+`min_temp` / `max_temp`, taps within about a second are sent as one call),
+mode chips from `hvac_modes`, the current action (heating / cooling / idle)
+and the current preset as a small label (e.g. "Home", "Going to sleep"). Heat
+and cool use one setpoint, `heat_cool` two (low / high), off none, always by
+the current mode. If the thermostat runs its own schedule it may change the
+setpoint again later; the card shows what Home Assistant reports. The unit comes from your HA unit system (°F or °C).
+You can enter entity ids that don't exist yet: the card shows **Thermostat
+not connected yet** and **Not connected** for sensors, and fills in by itself
+once they are paired. Entities that exist but are unavailable show
+**Thermostat offline** / **Offline**. Leave `thermostat_entity` empty and
+`sensors: []` to hide the card. Only the configured thermostat can be
+controlled, and only its temperature and mode.
 
 **Weather.** NWS weather entities only provide `twice_daily` (day + night)
 and `hourly` forecasts, which is why `twice_daily` is the default. If the
@@ -288,11 +324,15 @@ screens:
 - **No services?** That screen's hardware controls are disabled and Settings
   says **Not connected to this tablet yet**. Screensaver timing still works.
 - **Brightness** turns off the tablet's auto-brightness. That is expected.
-- **Morning on** calls `screen_on_service`, then sets the brightness (the
-  saved one, default 100, or the dim level when inside the dim window). A
-  screen turned off by zeroing its brightness stays dark after a screen-on
-  call alone. **Night off** calls `screen_off_service`. The **Screen off for
-  10s, then on** test runs off, waits 10 s, then the same on sequence.
+  With no saved brightness the slider starts at the tablet's current
+  brightness from `status_entity` (if it reports one), else 100; that value
+  isn't saved until you move the slider.
+- **Morning on** calls `screen_on_service`, then sets the brightness only if
+  one is saved (or the dim level inside the dim window); otherwise the
+  tablet keeps its own brightness. A screen turned off by zeroing its
+  brightness needs a saved brightness to light up again. **Night off** calls
+  `screen_off_service`. The **Screen off for 10s, then on** test and the
+  startup check follow the same rule.
 - **Schedule.** The add-on runs the schedule itself, so it works with no
   browser open. It checks every minute in the Home Assistant time zone (else
   `TZ`, else the system zone). Windows may cross midnight (e.g. off 23:00, on

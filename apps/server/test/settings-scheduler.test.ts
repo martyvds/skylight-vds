@@ -175,6 +175,51 @@ describe('Scheduler', () => {
     }
   });
 
+  it('morning on with no saved brightness only calls screen_on (never forces 100)', async () => {
+    const s = setup(null, '2026-03-02T11:30:05Z'); // 06:30 NY
+    s.store.update('kitchen', { screenOnEnabled: true, screenOnTime: '06:30' });
+    expect(await s.scheduler.tick()).toEqual(['screen_on']);
+    expect(s.calls).toEqual(['kitchen_screen_on']);
+  });
+
+  it('morning on inside the dim window still uses the configured dim level', async () => {
+    const s = setup(null, '2026-03-02T11:30:05Z'); // 06:30 NY
+    s.store.update('kitchen', { screenOnEnabled: true, screenOnTime: '06:30', dimLevel: 10, dimStart: '22:00', dimEnd: '07:00' });
+    expect(await s.scheduler.tick()).toEqual(['screen_on']);
+    expect(s.calls).toEqual(['kitchen_screen_on', 'kitchen_brightness=10']);
+  });
+
+  it('startup reconciliation with no saved brightness turns the screen on without a brightness', async () => {
+    const s = setup(null, '2026-03-02T17:00:00Z'); // 12:00 NY
+    s.store.update('kitchen', { screenOffEnabled: true, screenOffTime: '23:00', screenOnEnabled: true, screenOnTime: '06:30' });
+    await s.scheduler.reconcile();
+    expect(s.calls).toEqual(['kitchen_screen_on']);
+    s.store.update('kitchen', { brightness: 55 });
+    const t = setup(null, '2026-03-02T17:00:00Z');
+    t.store.update('kitchen', { screenOnEnabled: true, screenOnTime: '06:30', brightness: 55 });
+    await t.scheduler.reconcile();
+    expect(t.calls).toEqual(['kitchen_screen_on', 'kitchen_brightness=55']);
+  });
+
+  it('logs "[scheduler] started" with the time zone and screen count (no services)', async () => {
+    const lines: string[] = [];
+    const ha = { getCoreConfig: vi.fn(async () => ({ time_zone: 'America/New_York' })), callService: vi.fn(async () => ({})) };
+    const sch = new Scheduler({
+      dashboard,
+      store: new SettingsStore({ path: null, log: () => undefined }),
+      actions: new ScreenActions({ ha, demo: false, log: () => undefined }),
+      ha,
+      log: (m) => lines.push(m),
+    });
+    sch.start();
+    try {
+      await vi.waitFor(() => expect(lines).toContain('[scheduler] started (tz=America/New_York, screens=1)'));
+      expect(lines.join('\n')).not.toMatch(/rest_command|kitchen_/);
+    } finally {
+      sch.stop();
+    }
+  });
+
   it('dims at dim start and restores the saved brightness (default 100) at dim end', async () => {
     const s = setup(null, '2026-03-02T03:00:00Z'); // 22:00 NY = quiet start default
     s.store.update('kitchen', { dimLevel: 15 });

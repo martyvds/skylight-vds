@@ -9,12 +9,14 @@ interface CardProps {
   status?: ResourceStatus;
   updatedAt?: number | null;
   action?: ReactNode;
+  /** Tighter padding (p-3, header mb-2) for the stacked Home right-column cards. */
+  dense?: boolean;
 }
 
-export function Card({ title, children, className = '', status, updatedAt, action }: CardProps) {
+export function Card({ title, children, className = '', status, updatedAt, action, dense = false }: CardProps) {
   return (
-    <section className={`glass flex min-h-0 flex-col p-4 ${className}`}>
-      <header className="mb-3 flex min-h-[24px] items-center justify-between gap-2">
+    <section className={`glass flex min-h-0 flex-col ${dense ? 'px-4 py-3' : 'p-4'} ${className}`}>
+      <header className={`${dense ? 'mb-2' : 'mb-3'} flex min-h-[24px] items-center justify-between gap-2`}>
         <h2 className="card-title shrink-0">{title}</h2>
         <div className="flex min-w-0 items-center gap-2">
           {status && <StaleBadge status={status} updatedAt={updatedAt ?? null} />}

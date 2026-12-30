@@ -182,6 +182,38 @@ const printerItem = z.object({
 
 export const DEFAULT_HOME_INFO_TITLE = 'Security';
 
+/** Home view Climate card: at most this many room sensors. */
+export const MAX_CLIMATE_SENSORS = 6;
+export const DEFAULT_THERMOSTAT_LABEL = 'Thermostat';
+
+/** One room sensor row of the Climate card (read-only). */
+const climateSensorItem = z.preprocess(
+  aliasEntity,
+  z.object({
+    entity_id: entityIdOf(['sensor']),
+    label: optText,
+    humidity_entity: optEntity(['sensor']),
+  }),
+);
+
+/**
+ * Home view Climate card (new in 0.1.11). Separate from the `climate` list
+ * (Controls tab), whose shape is unchanged. Blank / empty = no card.
+ */
+const climateCardSchema = z.preprocess(
+  (v) => (v === null || v === '' ? undefined : v),
+  z
+    .object({
+      thermostat_entity: optEntity(['climate']),
+      thermostat_label: optText,
+      sensors: z.preprocess(
+        (v) => (v === null || v === undefined || v === '' ? [] : v),
+        z.array(climateSensorItem).max(MAX_CLIMATE_SENSORS, `at most ${MAX_CLIMATE_SENSORS} sensors`),
+      ),
+    })
+    .optional(),
+);
+
 /** Id of the implicit screen every browser falls back to. */
 export const DEFAULT_SCREEN_ID = 'default';
 export const SCREEN_ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
@@ -312,6 +344,10 @@ const rawSchema = z.object({
   fans: list(plainItem(['fan'])),
   media_players: list(plainItem(['media_player'])),
   climate: climateSchema,
+  /** Home view Climate card (thermostat + room sensors); unset = no card. */
+  climate_card: climateCardSchema,
+  /** Climate card setpoint / mode controls. false = status only. */
+  climate_controls: z.preprocess((v) => (v === null || v === undefined || v === '' ? undefined : v), z.boolean().default(true)),
   telemetry_sensors: list(plainItem(['sensor'])),
   safety_sensors: list(plainItem(['binary_sensor'])),
   persons: list(plainItem(['person'])),
@@ -388,6 +424,16 @@ export interface ScreenConfig {
   statusEntity: string | null;
 }
 
+export interface ClimateSensorEntity extends LabeledEntity {
+  humidity_entity: string | null;
+}
+
+/** Home view Climate card (null = not configured, no card). */
+export interface ClimateCardConfig {
+  thermostat: LabeledEntity | null;
+  sensors: ClimateSensorEntity[];
+}
+
 export interface PackageConfig {
   /** input_boolean.*, binary_sensor.*, switch.* or event.* (null = no package pill). */
   entity: string | null;
@@ -430,6 +476,10 @@ export interface DashboardConfig {
   fans: LabeledEntity[];
   media_players: LabeledEntity[];
   climate: LabeledEntity[];
+  /** Home view Climate card (null = hidden). */
+  climateCard: ClimateCardConfig | null;
+  /** Climate card controls allowed (POST /api/climate). */
+  climateControls: boolean;
   telemetry_sensors: LabeledEntity[];
   safety_sensors: LabeledEntity[];
   persons: PersonEntity[];
@@ -704,6 +754,8 @@ export function normalizeConfig(raw: unknown): DashboardConfig {
     fans: merge(c.fans, c.controls?.fans),
     media_players: merge(c.media_players, c.controls?.media_players),
     climate: merge(asList(c.climate), asList(c.controls?.climate)),
+    climateCard: climateCardOf(c.climate_card),
+    climateControls: c.climate_controls,
     telemetry_sensors: merge(c.telemetry_sensors),
     safety_sensors: merge(c.safety_sensors),
     persons: persons(c.persons),
@@ -725,6 +777,35 @@ export function normalizeConfig(raw: unknown): DashboardConfig {
     },
     warnings: configWarnings,
   };
+}
+
+function climateCardOf(raw: z.infer<typeof climateCardSchema>): ClimateCardConfig | null {
+  if (!raw) return null;
+  const seen = new Set<string>();
+  const sensors: ClimateSensorEntity[] = [];
+  for (const s of raw.sensors) {
+    if (seen.has(s.entity_id)) continue;
+    seen.add(s.entity_id);
+    sensors.push({ ...withLabel(s), humidity_entity: s.humidity_entity ?? null });
+  }
+  const thermostat = raw.thermostat_entity
+    ? { entity_id: raw.thermostat_entity, label: raw.thermostat_label ?? DEFAULT_THERMOSTAT_LABEL }
+    : null;
+  if (!thermostat && sensors.length === 0) return null;
+  return { thermostat, sensors };
+}
+
+/** Entity ids of the Climate card (thermostat, temperature and humidity sensors). */
+export function climateCardEntities(d: Pick<DashboardConfig, 'climateCard'>): string[] {
+  const c = d.climateCard;
+  if (!c) return [];
+  const ids: string[] = [];
+  if (c.thermostat) ids.push(c.thermostat.entity_id);
+  for (const s of c.sensors) {
+    ids.push(s.entity_id);
+    if (s.humidity_entity) ids.push(s.humidity_entity);
+  }
+  return ids;
 }
 
 /** The built-in generic config used when no config file exists (demo out of the box). */
@@ -792,6 +873,18 @@ export const DEMO_DASHBOARD_RAW = {
   fans: [{ entity_id: 'fan.bedroom', label: 'Bedroom Fan' }],
   media_players: [{ entity_id: 'media_player.living_room', label: 'Living Room Speaker' }],
   climate: [{ entity_id: 'climate.main_floor', label: 'Main Floor' }],
+  // Home view Climate card (DEMO_CLIMATE=none|sensors|missing|offline varies it).
+  climate_card: {
+    thermostat_entity: 'climate.home',
+    thermostat_label: 'Thermostat',
+    sensors: [
+      { entity_id: 'sensor.bedroom_1_temperature', label: 'Bedroom 1', humidity_entity: 'sensor.bedroom_1_humidity' },
+      { entity_id: 'sensor.bedroom_2_temperature', label: 'Bedroom 2', humidity_entity: 'sensor.bedroom_2_humidity' },
+      { entity_id: 'sensor.bedroom_3_temperature', label: 'Bedroom 3', humidity_entity: 'sensor.bedroom_3_humidity' },
+      { entity_id: 'sensor.bedroom_4_temperature', label: 'Bedroom 4' },
+    ],
+  },
+  climate_controls: true,
   telemetry_sensors: [],
   safety_sensors: [
     { entity_id: 'binary_sensor.smoke_detector', label: 'Smoke' },
@@ -945,6 +1038,10 @@ export function loadConfig(opts: LoadOptions = {}): RuntimeConfig {
   const perfOverride = truthy(env.PERF_MODE);
   if (perfOverride !== undefined) dashboard.perfMode = perfOverride;
   if (env.DASHBOARD_TITLE) dashboard.title = env.DASHBOARD_TITLE;
+  // Demo only: DEMO_CLIMATE=none previews the Home view without a Climate card.
+  if (demo && env.DEMO_CLIMATE === 'none') dashboard.climateCard = null;
+  const climateOverride = truthy(env.CLIMATE_CONTROLS);
+  if (climateOverride !== undefined) dashboard.climateControls = climateOverride;
   const locksOverride = truthy(env.LOCKS_CONTROLS);
   if (locksOverride !== undefined) dashboard.locks_controls = locksOverride;
   // Local testing without putting a private album link in a config file.
@@ -1017,6 +1114,8 @@ export function readOnlyEntities(d: DashboardConfig): Set<string> {
   if (d.house3dLightsEntity) ids.add(d.house3dLightsEntity);
   for (const s of d.screens) if (s.statusEntity) ids.add(s.statusEntity);
   if (d.package.entity) ids.add(d.package.entity);
+  // Climate card: streamed only; its service calls go through POST /api/climate.
+  for (const id of climateCardEntities(d)) ids.add(id);
   return ids;
 }
 
@@ -1074,6 +1173,10 @@ export function publicConfig(rc: RuntimeConfig, calendars: CalendarEntity[] = rc
     fans: d.fans,
     media_players: d.media_players,
     climate: d.climate,
+    /** Home view Climate card (null = hidden); state via GET /api/climate. */
+    climateCard: d.climateCard,
+    /** Climate card shows setpoint / mode controls. */
+    climateControls: d.climateControls && d.climateCard?.thermostat != null,
     telemetry_sensors: d.telemetry_sensors,
     safety_sensors: d.safety_sensors,
     persons: d.persons.map((p) => ({ entity_id: p.entity_id, label: p.label })),

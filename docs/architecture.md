@@ -53,7 +53,7 @@ generic demo layout. Env overrides: `PERF_MODE`, `DASHBOARD_TITLE`, `PORT`,
 | Purpose | API |
 |---|---|
 | States | REST `GET /api/states`, `GET /api/states/:id` |
-| Time zone | REST `GET /api/config` (`time_zone`, cached 1 h) |
+| Time zone, temperature unit | REST `GET /api/config` (`time_zone`, `unit_system.temperature`; cached 1 h) |
 | Calendar events | REST `GET /api/calendars/:entity?start=&end=` |
 | Camera snapshot | REST `GET /api/camera_proxy/:entity` |
 | Weather forecast | WS `call_service weather.get_forecasts` with `return_response` (type fallback, see below) |
@@ -154,7 +154,9 @@ dropped and retried.
 | `GET /api/printers/:index/image` | printer thumbnail: `camera.*` snapshot or the `entity_picture` of an `image.*` entity (same fetch rules as avatars; raster only) |
 | `GET /api/controls` | `scenes`, `lights`, `fans`, `media_players`, `climate`, `covers`, `locks`, `obstruction_sensors` |
 | `POST /api/ha/service` | allowlisted service proxy (see Security) |
-| `GET /api/settings?screen=<id>` | per-screen settings: `{ screen, label, screens [{ id, label }], settings, defaults, effective, capabilities { brightness, screenOn, screenOff, status }, status?, updatedAt }`. No `screen` = `default`; unknown screen `404`. Never service strings. See [Settings tab](#settings-tab-screens-and-schedule-0110) |
+| `GET /api/climate` | Climate card: `{ configured, controls, unit, thermostat, sensors }`, see [Climate Control card](#climate-control-card-0111) |
+| `POST /api/climate` | `{ service: "set_temperature", temperature }`, `{ service: "set_temperature", target_temp_low, target_temp_high }` or `{ service: "set_hvac_mode", hvac_mode }` (optional `entity_id` = the thermostat); strict, see Security |
+| `GET /api/settings?screen=<id>` | per-screen settings: `{ screen, label, screens [{ id, label }], settings, defaults, effective, capabilities { brightness, screenOn, screenOff, status }, status? { entity_id, state, brightness, brightnessPct }, updatedAt }`. No `screen` = `default`; unknown screen `404`. Never service strings. See [Settings tab](#settings-tab-screens-and-schedule-0110) |
 | `PUT /api/settings?screen=<id>` | partial update (null = reset an override), zod-validated (`400`), persisted, broadcast as a `settings` message; a saved `brightness` is applied when the screen has a brightness service (`applyError` on failure) |
 | `POST /api/settings/test?screen=<id>` | `{ action: "brightness" \| "screen_cycle", brightness? }`: `409` when the service isn't configured for that screen, `429` within 3 s of the last test or while a cycle runs; `screen_cycle` answers `202` and runs off → 10 s → on in the background |
 | `GET /api/package` | `{ configured, active, detectedAt, eventType }` (see [Package pill](#package-detected-pill-0110)) |
@@ -169,7 +171,7 @@ dropped and retried.
 
   | Tab | View | Helper option |
   |---|---|---|
-  | Home | `DashboardView` (Weather + Security, calendar, To-do + Print Farm) | `Home` |
+  | Home | `DashboardView` (Weather + Security, calendar, To-do buttons + Climate + Print Farm) | `Home` |
   | Calendar | `CalendarView` (toolbar + Day / Week / Month, per-day weather) | `Calendar` |
   | Chores | `ChoresView` (all to-do lists side by side) | `Chores` |
   | Cameras | `CamerasView` (snapshot grid, tap to enlarge) | `Cameras` |
@@ -234,12 +236,25 @@ dropped and retried.
 - `src/widgets/`: `weather`, `calendar` (Home agenda card), `calendarViews` (Calendar tab bodies), `todos`
   (`useTodos` shared with Chores), `controls` (`useControls` + sections shared
   by the Controls view and the lock tiles), `home-info` (Security card,
-  title `home_info_title`), `printers` (Print Farm card).
+  title `home_info_title`), `printers` (Print Farm card), `climate` (Climate
+  Control card; logic in `lib/climate.ts`).
 - Home view layout (1280×720, 632 px of content height): left column
   Weather (content height) + Security (rest; up to 6 tiles as full-width
-  rows, more as a 2-column grid), middle the agenda, right To-do (rest) +
-  Print Farm (content height, at most half the column). There is no controls
-  card on Home; scenes, lights and climate live on the Controls tab.
+  rows, more as a 2-column grid), middle the agenda, right column (dense
+  cards, `px-4 py-3`): To-do (content height: header + list buttons that
+  wrap), Climate Control (content height, `flex-initial`, scrolls inside if
+  squeezed; not rendered without `climate_card`) and Print Farm (the rest,
+  `flex-auto`, at least 120 px). Measured in headless Chrome with the demo
+  (4 lists, thermostat + 4 sensors, 2 printers): To-do 76-236, Climate
+  248-514, Print Farm 526-708. There is no controls card on Home; scenes,
+  lights and the `climate` list live on the Controls tab.
+- **To-do buttons → Chores.** A Home To-do button calls `navigate('chores',
+  { todoList })` (`lib/navigation.tsx`). `App.tsx` runs it through the same
+  `changeView` as a rail tap (so `ViewSync` writes / echo rules are
+  unchanged) and stores a route `{ view, todoList, nonce }`; the nonce never
+  repeats, so tapping the same list again after going back Home re-selects
+  it. Rail taps and helper-driven switches clear the route. `ChoresView`
+  outlines the selected list (`.chore-selected`) and scrolls it into view.
 - Garage open/close and unlock need a second tap to confirm.
 - `src/lib/useResource.ts` handles stale-while-revalidate fetches backed by `localStorage`.
   Cached data renders instantly (**Stale**) and stays visible when the BFF is
@@ -343,7 +358,11 @@ cameras:                           # [{ id, entity_id: camera.*, label, refreshS
 lights:            [ { entity_id: light.living_room } ]
 fans:              [ { entity_id: fan.bedroom } ]
 media_players:     [ { entity_id: media_player.living_room } ]
-climate:           [ { entity_id: climate.main_floor } ]   # or a single entity: climate.main_floor
+climate:           [ { entity_id: climate.main_floor } ]   # or a single entity: climate.main_floor (Controls tab)
+climate_card:                      # Home view Climate Control card (unset = no card)
+  thermostat_entity: climate.home
+  sensors: [ { entity_id: sensor.bedroom_1_temperature, label: Bedroom 1, humidity_entity: sensor.bedroom_1_humidity } ]
+climate_controls: true
 telemetry_sensors: [ { entity_id: sensor.outdoor_temperature, label: Outside } ]
 safety_sensors:    [ { entity_id: binary_sensor.smoke_detector, label: Smoke } ]
 persons:           [ { entity_id: person.parent_1, label: Parent 1 } ]   # label optional: first word of friendly_name
@@ -538,7 +557,7 @@ other one is tried, so either link works for either kind of album.
   | `switch` | `turn_on`, `turn_off`, `toggle` | none |
   | `cover` | `open_cover`, `close_cover`, `stop_cover` | none |
   | `lock` | `lock`, `unlock` | none; only entities in `locks` (not `homeInfo`), only with `locks_controls: true`, and `unlock` needs `"confirm": true` at the top level of the request body |
-  | `climate` | `set_temperature`, `set_hvac_mode` | `temperature`, `target_temp_low/high`, `hvac_mode` |
+  | `climate` | `set_temperature`, `set_hvac_mode` | `temperature`, `target_temp_low/high`, `hvac_mode`; only entities in the `climate` list (the Climate card thermostat uses `POST /api/climate`) |
   | `media_player` | `media_play`, `media_pause`, `media_play_pause`, `volume_set`, `volume_up`, `volume_down`, `volume_mute` | `volume_level`, `is_volume_muted` |
   | `input_boolean` | `turn_on`, `turn_off`, `toggle` | none; only the `night_dim` / `kiosk_screensaver` helpers (or a `homeInfo` entry) |
   | `input_select` | `select_option` | `option`; only the `active_view` helper, and only `Home`/`Calendar`/`Chores`/`Cameras`/`Controls` |
@@ -580,6 +599,19 @@ other one is tried, so either link works for either kind of album.
   `status_entity` and `package_entity` are not in the generic service
   allowlist. The dedicated package dismiss route can only turn off the
   configured `input_boolean.*` or `switch.*` package entity.
+- **Climate card.** `POST /api/climate` only controls `climate_card.thermostat_entity`
+  (a different `entity_id` → `403`), only `climate.set_temperature` and
+  `climate.set_hvac_mode`, and only with `climate_controls: true` (else
+  `403`). The zod schema is strict (unknown keys → `400`); temperatures must
+  be JSON numbers (finite), within the entity's `min_temp` / `max_temp`
+  (HA defaults 7-35 °C / 45-95 °F when not reported), `temperature` xor
+  `target_temp_low` + `target_temp_high` (both, low <= high, and only if
+  `supported_features` allows it), and the type must match the current mode
+  (`temperature` in heat / cool, low + high in heat_cool, nothing in off);
+  `hvac_mode` from `hvac_modes` and alone.
+  A thermostat missing from HA or unavailable → `409`. Rejections log
+  `[security] climate call rejected`. The card's entities are streamed on
+  `/ws` but are not in the generic allowlist.
 - **Direct port 8099** has no authentication by design, because the kiosk can't
   log in to HA. Keep it on a trusted LAN, or disable it and use ingress.
 - Public repo hygiene: no tokens, private IPs, MAC addresses or personal
@@ -609,17 +641,22 @@ Server modules in `apps/server/src/settings/`:
 - `schedule.ts` (pure, injected clock): `inWindow` (wraps midnight; start ==
   end = never), `localMinute` (`Intl.DateTimeFormat` with `timeZone`,
   `hourCycle: 'h23'`), `eventsAt`, `reconcileTarget`, `targetBrightness`,
+  `screenOnBrightness` (dim level inside the dim window, else the saved
+  brightness, else `null` = leave the device's brightness alone),
   effective values (`defaultsFor`: brightness 100, the screensaver options,
   dim window = quiet hours, no dim level).
-- `actions.ts`: `ScreenActions`. Morning on = `screen_on_service`, then the
-  brightness (a screen turned off by zeroing its brightness stays dark
-  otherwise). Night off = `screen_off_service`. Test cycle = off, 10 s, on.
+- `actions.ts`: `ScreenActions`. Screen on = `screen_on_service`, then the
+  brightness when one is given (`screenOnBrightness`; since 0.1.11 never the
+  100 default). Morning on, startup reconciliation and the test cycle (off,
+  10 s, on; brightness = the request's, else the saved one) all use it.
+  Night off = `screen_off_service`.
   Demo mode logs `[screens] (demo) <id>: <action>` and never calls HA. Logs
   carry the screen id and action only.
 - `scheduler.ts`: ticks every 20 s; each `<screen>:<action>` fires at most
   once per local minute thanks to the persisted markers (also across
   restarts). Time zone: HA `/api/config` `time_zone`, else `TZ`, else the
-  system zone (cached for an hour). Startup reconciliation: inside the off
+  system zone (cached for an hour). Logs `[scheduler] started (tz=<zone or
+  system>, screens=<screens with services>)` on start. Startup reconciliation: inside the off
   window ([off time, on time), using the on time even when morning-on is
   disabled, so a noon restart never turns a screen off) → off; else, when
   morning-on is enabled → the morning sequence; else, when a dim level or a
@@ -638,7 +675,68 @@ localStorage `skylight-dashboard:screen` → `default`; ids not in
 same id; `ScreensaverProvider` uses those effective interval / idle values
 instead of the add-on options. `views/SettingsView.tsx` edits any screen
 (debounced PUTs, sliders save on release) and only enables hardware controls
-whose capability is true.
+whose capability is true. With no saved brightness the slider starts at
+`status.brightnessPct` (`statusBrightnessPct` in `settings/routes.ts`: a
+`brightness` attribute, 0-255 for `light.*`, else scaled by
+`brightness_max`; or the numeric state of a brightness sensor, i.e. unit `%`
+or "brightness" in the entity id / friendly name), else 100. That value is
+only displayed (and used by **Apply brightness**); nothing is saved until
+the slider moves.
+
+## Climate Control card (0.1.11)
+
+```yaml
+climate_card:
+  thermostat_entity: climate.home     # optional
+  thermostat_label: Thermostat        # optional (default "Thermostat")
+  sensors:                            # sensor.*, up to 6
+    - entity_id: sensor.bedroom_1_temperature
+      label: Bedroom 1
+      humidity_entity: sensor.bedroom_1_humidity   # optional sensor.*
+climate_controls: true                # default true; false = status only
+```
+
+- Config: `normalizeConfig` → `climateCard: { thermostat, sensors } | null`
+  (`null` when unset, blank or empty; no default outside the demo config) and
+  `climateControls`. The `climate` list is untouched. The add-on ships
+  `climate_card` with empty fields, which normalizes to `null`.
+- Server: `apps/server/src/climate.ts` (pure). `formatClimate` gives each
+  entity a status: `ok`, `missing` (no HA state: "not connected yet") or
+  `unavailable` (state `unavailable` / `unknown`: "offline"). Thermostat:
+  `hvac_mode` (= state), `hvac_modes`, `hvac_action`, `current_temperature`,
+  `temperature`, `target_temp_low/high`, `min_temp` / `max_temp` (unit
+  defaults), `step` (`target_temp_step`, else 1), `current_humidity`,
+  `preset_mode` / `preset_modes` (read-only) and `setpoint_kind` from the
+  current mode (`setpointKindFor`): `heat` / `cool` → `single`,
+  `heat_cool` → `range`, `off` → `none`, other modes by what is reported.
+  Values of the other kind are sent as `null`, so stale attributes (Matter
+  thermostats keep low / high in heat, and the single temperature in
+  heat_cool) never pick the stepper. `dual` = `setpoint_kind === 'range'`.
+  `resolveTemperatureUnit`: HA `unit_system.temperature` → the thermostat's
+  `temperature_unit` → the first sensor's `unit_of_measurement` → a guess
+  (any thermostat value > 45 → °F) → °C.
+- `/ws`: thermostat, temperature and humidity sensors are read-only live
+  entities (`readOnlyEntities`), so the card refetches `GET /api/climate`
+  when one changes or first appears in HA. That is how planned entities
+  light up after pairing without a restart.
+- Browser: `widgets/climate.tsx` + `lib/climate.ts` (`ClimateController`).
+  Taps update the shown setpoint immediately; one `set_temperature` goes out
+  1 s after the last tap; the optimistic value stays until HA reports it
+  (15 s timeout) or until HA reports any new value after the call (a
+  thermostat schedule may override ours; HA's value wins), and a failed call
+  rolls back with an error line. Mode chips send at once (optimistic,
+  rollback); setpoint taps pause until the mode change is confirmed, and an
+  optimistic setpoint of the wrong kind is dropped when the mode changes.
+  Dual mode steps low / high separately and always sends both, keeping
+  low <= high. At 1280×720 (demo) the heat_cool row measures 350 px with the
+  temperature block 90 px and two 128 px steppers (44 px buttons), no
+  overflow; the card is 257 px tall vs 266 px in heat. Controls need
+  `climateControls` and a connected thermostat. All buttons are >= 44 px.
+- Demo: a Matter-style `climate.home`: heat, idle, 69° and 34% humidity,
+  setpoint 68, preset `home`, 40-99 °F, no `target_temp_step`, modes off /
+  heat / cool / heat_cool, stale low / high kept across mode changes; plus 4
+  bedroom sensors (3 with humidity). `DEMO_CLIMATE=none|missing|sensors|offline` previews
+  the other states; `CLIMATE_CONTROLS=0` makes it status only.
 
 ## Package detected pill (0.1.10)
 

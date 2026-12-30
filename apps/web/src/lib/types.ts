@@ -45,6 +45,10 @@ export interface UiConfig {
   fans: LabeledEntity[];
   media_players: LabeledEntity[];
   climate: LabeledEntity[];
+  /** Home view Climate card (null = hidden). Optional for older cached payloads (= hidden). */
+  climateCard?: ClimateCardConfig | null;
+  /** Climate card shows setpoint / mode controls. Optional for older cached payloads (= off). */
+  climateControls?: boolean;
   telemetry_sensors: LabeledEntity[];
   safety_sensors: LabeledEntity[];
   persons: LabeledEntity[];
@@ -64,6 +68,69 @@ export interface UiConfig {
   /** A package entity is configured (GET /api/package). Optional for older cached payloads. */
   packageConfigured?: boolean;
 }
+
+/* ------------------------------ climate card ------------------------------ */
+
+/** publicConfig().climateCard (apps/server/src/config.ts ClimateCardConfig). */
+export interface ClimateCardConfig {
+  thermostat: LabeledEntity | null;
+  sensors: Array<LabeledEntity & { humidity_entity: string | null }>;
+}
+
+/** 'missing' = not in HA (yet); 'unavailable' = in HA but offline. */
+export type ClimateEntityStatus = 'ok' | 'missing' | 'unavailable';
+
+/** apps/server/src/climate.ts ThermostatOut */
+export interface ThermostatData {
+  entity_id: string;
+  label: string;
+  status: ClimateEntityStatus;
+  hvac_mode: string | null;
+  hvac_modes: string[];
+  hvac_action: string | null;
+  current_temperature: number | null;
+  current_humidity: number | null;
+  temperature: number | null;
+  target_temp_low: number | null;
+  target_temp_high: number | null;
+  min_temp: number;
+  max_temp: number;
+  step: number;
+  dual: boolean;
+  /** Setpoint the current mode uses: heat / cool 'single', heat_cool 'range', off 'none'. Optional for older cached payloads. */
+  setpoint_kind?: 'single' | 'range' | 'none';
+  /** Current preset (read-only), null when not reported. Optional for older cached payloads. */
+  preset_mode?: string | null;
+  preset_modes?: string[];
+  supports_single: boolean;
+  supports_range: boolean;
+}
+
+/** apps/server/src/climate.ts ClimateSensorOut */
+export interface ClimateSensorData {
+  entity_id: string;
+  label: string;
+  status: ClimateEntityStatus;
+  temperature: number | null;
+  unit: string | null;
+  humidity: { entity_id: string; status: ClimateEntityStatus; value: number | null } | null;
+}
+
+/** GET /api/climate (apps/server/src/climate.ts ClimateOut). */
+export interface ClimateData {
+  demo: boolean;
+  configured: boolean;
+  controls: boolean;
+  unit: string;
+  thermostat: ThermostatData | null;
+  sensors: ClimateSensorData[];
+}
+
+/** POST /api/climate body. */
+export type ClimateCall =
+  | { service: 'set_temperature'; temperature: number }
+  | { service: 'set_temperature'; target_temp_low: number; target_temp_high: number }
+  | { service: 'set_hvac_mode'; hvac_mode: string };
 
 /* ------------------------------ per-screen settings ------------------------------ */
 
@@ -119,7 +186,13 @@ export interface SettingsData {
   effective: EffectiveScreenSettings;
   capabilities: ScreenCapabilities;
   /** Read-only status_entity state (present when configured). */
-  status?: { entity_id: string; state: string | null; brightness: number | null } | null;
+  status?: {
+    entity_id: string;
+    state: string | null;
+    brightness: number | null;
+    /** Tablet's actual brightness 0-100 (null = unknown). Optional for older servers. */
+    brightnessPct?: number | null;
+  } | null;
   updatedAt: string | null;
   applyError?: string;
 }
