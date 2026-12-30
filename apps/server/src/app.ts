@@ -33,6 +33,11 @@ import { isAllowedPictureType, MAX_PICTURE_BYTES, pictureVersion } from './pictu
 import type { PhotoSize } from './screensaver/image.js';
 import { PHOTO_ID_RE, PhotoUnavailableError, ScreensaverService } from './screensaver/service.js';
 import { mountHouse3dRoutes } from './house3d/routes.js';
+import { Broadcaster } from './broadcast.js';
+import { PackageMonitor } from './package.js';
+import { ScreenActions } from './settings/actions.js';
+import { mountSettingsRoutes } from './settings/routes.js';
+import { SettingsStore } from './settings/store.js';
 
 /**
  * Server version from apps/server/package.json (`../package.json` from both
@@ -151,6 +156,14 @@ export interface AppDeps {
   /** 3D tab: root of the vendored `three` package and the stand-in model (tests). */
   threeRoot?: string | null;
   house3dDemoFile?: string;
+  /** Per-screen settings + scheduler/package markers. Defaults to an in-memory store. */
+  settingsStore?: SettingsStore;
+  /** Screen hardware actions. Defaults to one over `ha` (demo mode only logs). */
+  screenActions?: ScreenActions;
+  /** Package pill state. Defaults to one over `ha` and the store (not started). */
+  packages?: PackageMonitor;
+  /** Settings / package messages for /ws. */
+  broadcaster?: Broadcaster;
 }
 
 type Handler = (req: Request, res: Response) => Promise<unknown>;
@@ -169,6 +182,17 @@ export function createApp({
   screensaver = new ScreensaverService({ album: config.dashboard.screensaver.album, demo: config.demo, log }),
   threeRoot,
   house3dDemoFile,
+  settingsStore = new SettingsStore({ path: null, log, now }),
+  broadcaster = new Broadcaster(),
+  screenActions = new ScreenActions({ ha, demo: config.demo, log }),
+  packages = new PackageMonitor({
+    config: config.dashboard.package,
+    ha,
+    store: settingsStore,
+    now,
+    log,
+    onChange: (st) => broadcaster.publish({ type: 'package', ...st }),
+  }),
 }: AppDeps) {
   const app = express();
   const d = config.dashboard;
@@ -652,6 +676,20 @@ export function createApp({
       res.json({ ok: true, demo });
     }),
   );
+
+  /* ---------------------- per-screen settings / package pill ---------------------- */
+
+  mountSettingsRoutes(app, {
+    dashboard: d,
+    demo,
+    ha,
+    store: settingsStore,
+    actions: screenActions,
+    packages,
+    broadcaster,
+    now,
+    log,
+  });
 
   /* ------------------------------- 3D house tab ------------------------------- */
 

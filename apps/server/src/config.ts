@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { validateAlbumUrl, type AlbumRef } from './screensaver/album.js';
 import { parseAllowedRoots } from './house3d/path.js';
 import { publicHouse3dStatus, resolveHouse3dSource, type House3dSettings } from './house3d/source.js';
+import { parseServiceString, type ServiceTarget } from './settings/services.js';
 
 /* ------------------------------------------------------------------ */
 /* Schema (the "HA entity contract", see docs/architecture.md)          */
@@ -181,6 +182,37 @@ const printerItem = z.object({
 
 export const DEFAULT_HOME_INFO_TITLE = 'Security';
 
+/** Id of the implicit screen every browser falls back to. */
+export const DEFAULT_SCREEN_ID = 'default';
+export const SCREEN_ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
+export const DEFAULT_PACKAGE_ALERT_HOURS = 0;
+
+const intOpt = (v: unknown) => (v === null || v === '' ? undefined : v);
+
+/**
+ * One wall screen (add-on option `screens`). The *_service strings are
+ * validated in normalizeConfig (an invalid one only warns and is treated as
+ * unconfigured) and never reach the browser.
+ */
+const screenItem = z.object({
+  id: z.preprocess(blank, z.string().regex(SCREEN_ID_RE, 'must be 1-40 letters, digits, "_" or "-"')),
+  label: z.preprocess(blank, z.string().min(1, 'is required')),
+  brightness_service: z.preprocess(blank, z.string().optional()),
+  /** Data key the scaled brightness is sent under (FreeKiosk rest_commands use "value"). */
+  brightness_key: z.preprocess(
+    blank,
+    z
+      .string()
+      .regex(/^[A-Za-z0-9_]{1,40}$/, 'must be letters, digits or "_"')
+      .default('value'),
+  ),
+  brightness_max: z.preprocess(intOpt, z.number().int().min(1).max(255).default(100)),
+  screen_on_service: z.preprocess(blank, z.string().optional()),
+  screen_off_service: z.preprocess(blank, z.string().optional()),
+  /** Read-only state shown in Settings (never controllable). */
+  status_entity: z.preprocess(blank, entityIdOf(null).optional()),
+});
+
 const rawSchema = z.object({
   title: z.preprocess(blank, z.string().default('Family Dashboard')),
   perfMode: z.boolean().default(false),
@@ -251,6 +283,20 @@ const rawSchema = z.object({
   /** Title of the Home view's status card (garage, locks, safety). */
   home_info_title: z.preprocess(blank, z.string().default(DEFAULT_HOME_INFO_TITLE)),
   printers: list(printerItem),
+  /** Wall screens with optional hardware services (Settings tab + scheduler). */
+  screens: list(screenItem),
+  /** Package detection: an event.* (last detection timestamp) or binary_sensor.* entity. Read-only. */
+  package_entity: optEntity(['event', 'binary_sensor']),
+  package_alert_hours: z.preprocess(intOpt, z.number().int().min(0).max(168).default(DEFAULT_PACKAGE_ALERT_HOURS)),
+  /** event.* only: event_type values that count (empty = any). */
+  package_event_types: z.preprocess(
+    (v) => {
+      if (v === null || v === undefined || v === '') return [];
+      const arr = Array.isArray(v) ? v : [v];
+      return arr.map((x) => (typeof x === 'string' ? x.trim() : x)).filter((x) => x !== '');
+    },
+    z.array(z.string().max(100)),
+  ),
   // garage & locks
   covers: list(plainItem(['cover'])),
   locks: list(plainItem(['lock'])),
@@ -330,6 +376,25 @@ export interface ScreensaverConfig {
   warnings: string[];
 }
 
+/** A wall screen. Service targets are server-only. */
+export interface ScreenConfig {
+  id: string;
+  label: string;
+  brightness: ServiceTarget | null;
+  brightnessKey: string;
+  brightnessMax: number;
+  screenOn: ServiceTarget | null;
+  screenOff: ServiceTarget | null;
+  statusEntity: string | null;
+}
+
+export interface PackageConfig {
+  /** event.* or binary_sensor.* (null = no package pill). */
+  entity: string | null;
+  alertHours: number;
+  eventTypes: string[];
+}
+
 export type HelperKey = 'night_dim' | 'kiosk_screensaver' | 'dinner_tonight' | 'family_note' | 'active_view';
 export type HelpersConfig = Record<HelperKey, string | null>;
 export const HELPER_KEYS: readonly HelperKey[] = [
@@ -377,6 +442,11 @@ export interface DashboardConfig {
   /** Home view status card title. */
   homeInfoTitle: string;
   printers: PrinterEntity[];
+  /** Configured screens plus the implicit "default" one (always present). */
+  screens: ScreenConfig[];
+  package: PackageConfig;
+  /** Non-fatal config problems to log at boot (never contain secrets). */
+  warnings: string[];
 }
 
 export type HaMode = 'supervisor' | 'standalone' | 'demo';
@@ -573,6 +643,42 @@ export function normalizeConfig(raw: unknown): DashboardConfig {
     warnings,
   };
 
+  const configWarnings: string[] = [];
+  const screens: ScreenConfig[] = [];
+  for (const [i, sc] of (c.screens ?? []).entries()) {
+    if (screens.some((x) => x.id === sc.id)) {
+      throw new ConfigError(`Invalid dashboard config: screens: duplicate id "${sc.id}"`);
+    }
+    const svc = (v: string | undefined, key: string) => {
+      if (v === undefined) return null;
+      const t = parseServiceString(v);
+      if (!t) configWarnings.push(`screens[${i}] (${sc.id}).${key} is not a valid "domain.service" string; ignoring it`);
+      return t;
+    };
+    screens.push({
+      id: sc.id,
+      label: sc.label,
+      brightness: svc(sc.brightness_service, 'brightness_service'),
+      brightnessKey: sc.brightness_key,
+      brightnessMax: sc.brightness_max,
+      screenOn: svc(sc.screen_on_service, 'screen_on_service'),
+      screenOff: svc(sc.screen_off_service, 'screen_off_service'),
+      statusEntity: sc.status_entity ?? null,
+    });
+  }
+  if (!screens.some((x) => x.id === DEFAULT_SCREEN_ID)) {
+    screens.push({
+      id: DEFAULT_SCREEN_ID,
+      label: 'Default',
+      brightness: null,
+      brightnessKey: 'value',
+      brightnessMax: 100,
+      screenOn: null,
+      screenOff: null,
+      statusEntity: null,
+    });
+  }
+
   return {
     title: c.title,
     perfMode: c.perfMode,
@@ -611,6 +717,13 @@ export function normalizeConfig(raw: unknown): DashboardConfig {
       for (const k of PRINTER_ENTITY_KEYS) out[k] = p[k] ?? null;
       return out;
     }),
+    screens,
+    package: {
+      entity: c.package_entity ?? null,
+      alertHours: c.package_alert_hours,
+      eventTypes: [...new Set(c.package_event_types)],
+    },
+    warnings: configWarnings,
   };
 }
 
@@ -703,6 +816,22 @@ export const DEMO_DASHBOARD_RAW = {
   house3d_path: '',
   house3d_lights_entity: 'light.living_room',
   home_info_title: 'Security',
+  // Demo: one screen with placeholder rest_commands (actions are only logged).
+  screens: [
+    {
+      id: 'kitchen',
+      label: 'Kitchen',
+      brightness_service: 'rest_command.kitchen_brightness',
+      brightness_key: 'value',
+      screen_on_service: 'rest_command.kitchen_screen_on',
+      screen_off_service: 'rest_command.kitchen_screen_off',
+      status_entity: 'sensor.kitchen_tablet_brightness',
+    },
+    { id: 'hallway', label: 'Hallway' },
+  ],
+  package_entity: 'event.front_door_package',
+  package_alert_hours: 0,
+  package_event_types: [],
   printers: [
     {
       label: 'Printer 1',
@@ -886,6 +1015,8 @@ export function printerEntities(d: DashboardConfig): string[] {
 export function readOnlyEntities(d: DashboardConfig): Set<string> {
   const ids = new Set(printerEntities(d));
   if (d.house3dLightsEntity) ids.add(d.house3dLightsEntity);
+  for (const s of d.screens) if (s.statusEntity) ids.add(s.statusEntity);
+  if (d.package.entity) ids.add(d.package.entity);
   return ids;
 }
 
@@ -953,6 +1084,10 @@ export function publicConfig(rc: RuntimeConfig, calendars: CalendarEntity[] = rc
     /** Entity mirrored onto the 3D model's Lights toggle ('' = none). */
     house3d_lights_entity: d.house3dLightsEntity ?? '',
     screensaver: publicScreensaver(rc),
+    /** Screens for ?screen=<id> (no service strings). */
+    screens: d.screens.map((s) => ({ id: s.id, label: s.label })),
+    /** Package detected pill is configured (state via GET /api/package and /ws). */
+    packageConfigured: d.package.entity !== null,
     /** 3D tab model status (no file paths). */
     house3d: publicHouse3d(rc),
   };

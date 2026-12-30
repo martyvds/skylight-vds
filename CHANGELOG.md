@@ -3,6 +3,45 @@
 All notable changes to this project. The Home Assistant add-on changelog
 shown in the HA UI lives in [`ha-addon/CHANGELOG.md`](ha-addon/CHANGELOG.md).
 
+## 0.1.10
+
+- **Settings tab.** New last tab in the rail (gear icon, after 3D, above Dim;
+  local-only, never written to the `active_view` helper). It edits
+  **per-screen** settings, stored by the server in `/data/settings.json`
+  (`SETTINGS_PATH` overrides; the OS temp dir when `/data` isn't writable;
+  atomic writes; a corrupt file is logged and replaced by defaults):
+  screen brightness (live, debounced), screensaver photo interval and idle
+  minutes (override `screensaver_interval_seconds` /
+  `screensaver_idle_minutes`, with "Reset to default"; applied live over
+  `/ws` on the matching screen), a night dim level with dim start / end
+  (default: the screensaver quiet hours), and a nightly screen-off / morning
+  screen-on schedule. A selector edits any configured screen. Test buttons:
+  "Apply brightness" and "Screen off for 10s, then on".
+- **Screens.** New `screens` option (`id`, `label`, `brightness_service`,
+  `brightness_key` (default `value`, as FreeKiosk rest_commands expect),
+  `brightness_max`, `screen_on_service`, `screen_off_service`,
+  `status_entity`). Kiosk browsers pick theirs with `?screen=<id>` (saved to
+  localStorage); unknown ids fall back to the implicit `default` screen.
+  Service strings (`button.*`, `switch.*`, `number.*` or any
+  `domain.service`, e.g. a `rest_command`) are only called by the server
+  through the HA API and never reach the browser, which only gets capability
+  booleans. Screens without services show "Not connected to this tablet yet".
+- **Server-side schedule.** Works with no browser open: per screen and minute
+  (HA time zone, else `TZ`, else the system zone), screen off, morning on
+  (`screen_on_service`, then the brightness, since a screen turned off by
+  zeroing its brightness stays dark otherwise), dim start / end. Windows may
+  cross midnight. Fired minutes are persisted (no double fire after a
+  restart). On startup each screen is reconciled to the state the schedule
+  implies. Off wins over dimming: no brightness is sent while the screen is
+  scheduled off. Demo mode only logs the actions.
+- **Package detected pill.** New `package_entity` (an `event.*` entity whose
+  state is the last detection time, or a `binary_sensor.*`),
+  `package_alert_hours` (default 0, until tapped) and `package_event_types`. A gently
+  pulsing red pill shows in the header (static with reduced motion / perf
+  mode) and on the screensaver; a tap dismisses it on every screen.
+  Dismissals and expiries are persisted, so a reload never re-flashes an old
+  detection.
+
 ## 0.1.9
 
 - **Photos thumbnail reliability.** Some Photos tiles could show a

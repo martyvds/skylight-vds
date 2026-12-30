@@ -137,6 +137,30 @@ export class DemoHaClient implements HaClient {
       this.set(d.house3dLightsEntity, 'off', { friendly_name: '3D model lights' });
     }
 
+    // Settings tab: read-only tablet status (e.g. a kiosk app's brightness sensor).
+    for (const sc of d.screens) {
+      if (!sc.statusEntity || this.states.has(sc.statusEntity)) continue;
+      if (sc.statusEntity.startsWith('light.')) {
+        this.set(sc.statusEntity, 'on', { friendly_name: `${sc.label} tablet screen`, brightness: 204 });
+      } else {
+        this.set(sc.statusEntity, '80', { friendly_name: `${sc.label} tablet brightness`, unit_of_measurement: '%' });
+      }
+    }
+    // Package pill: a detection 20 minutes before the server started (shows in screenshots).
+    const pkg = d.package.entity;
+    if (pkg && !this.states.has(pkg)) {
+      if (pkg.startsWith('event.')) {
+        const type = d.package.eventTypes[0] ?? 'package_detected';
+        this.set(pkg, new Date(Date.now() - 20 * 60_000).toISOString(), {
+          friendly_name: 'Front door package',
+          event_type: type,
+          event_types: [type],
+        });
+      } else {
+        this.set(pkg, 'on', { friendly_name: 'Front door package', device_class: 'occupancy' });
+      }
+    }
+
     const hp = d.helpers;
     if (hp.night_dim) this.set(hp.night_dim, 'off', { friendly_name: 'Skylight night dim' });
     if (hp.kiosk_screensaver) this.set(hp.kiosk_screensaver, 'off', { friendly_name: 'Skylight screensaver' });
