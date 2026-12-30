@@ -3,6 +3,30 @@
 All notable changes to this project. The Home Assistant add-on changelog
 shown in the HA UI lives in [`ha-addon/CHANGELOG.md`](ha-addon/CHANGELOG.md).
 
+## 0.1.9
+
+- **Photos thumbnail reliability.** Some Photos tiles could show a
+  broken-image icon after an album refresh, while the full-size photo opened
+  fine. The likely cause is a burst of uncached thumbnail downloads failing
+  at the origin (timeouts, rate limits, expired asset URLs). The server now:
+  - retries transient origin failures (network, timeout, 429, 5xx, non-image
+    200s) twice, after 300 ms and then 900 ms, with at most 4 downloads at a
+    time and in-flight dedupe;
+  - refreshes the listing for expired URLs (401/403/404/410) even right
+    after another refresh. Refreshes are coalesced so a burst triggers at most
+    one, and each failure always retries once;
+  - builds `size=thumb` / `size=blur` from the full derivative when the
+    thumbnail derivative fails;
+  - answers failures with `503`, `Retry-After: 2` and `no-store`, never a
+    200 with non-image bytes, and never caches a failure;
+  - checks that disk cache hits are image bytes;
+  - pre-warms thumbnails in the background after each album refresh;
+  - leaves photos that can never be served (HEIC only) out of the list.
+- **Client fallbacks.** A failed tile retries after 2 s, then 6 s, then loads
+  the full-size image, and hides the image instead of showing a broken icon.
+  The slideshow and the photo viewer skip a photo that fails to load (for
+  30 minutes) and move on right away.
+
 ## 0.1.8
 
 - **Photos thumbnails.** Removed the JavaScript IntersectionObserver gate that

@@ -97,6 +97,12 @@ export class ShuffleOrder {
     this.queue = this.queue.filter((id) => keep.has(id));
   }
 
+  /** Drop one photo (it failed to load) from the set and the queue. */
+  remove(id: string): void {
+    this.ids = this.ids.filter((x) => x !== id);
+    this.queue = this.queue.filter((x) => x !== id);
+  }
+
   next(): string | null {
     if (this.ids.length === 0) return null;
     if (this.queue.length === 0) {
@@ -111,6 +117,44 @@ export class ShuffleOrder {
     return this.last;
   }
 }
+
+/* ------------------------------ failed photos ------------------------------ */
+
+/** How long a failed photo stays skipped. The kiosk page runs for days, so a brief outage must not hide photos forever. */
+export const BAD_PHOTO_TTL_MS = 30 * 60_000;
+
+/**
+ * Photos that failed to load in the slideshow or viewer this session: they
+ * are skipped instead of showing a broken image. Marks expire after
+ * BAD_PHOTO_TTL_MS (or on reload).
+ */
+export class BadPhotos {
+  private readonly marks = new Map<string, number>();
+
+  constructor(
+    private readonly ttlMs = BAD_PHOTO_TTL_MS,
+    private readonly now: () => number = () => Date.now(),
+  ) {}
+
+  mark(id: string): void {
+    this.marks.set(id, this.now() + this.ttlMs);
+  }
+
+  has(id: string): boolean {
+    const until = this.marks.get(id);
+    if (until === undefined) return false;
+    if (until > this.now()) return true;
+    this.marks.delete(id);
+    return false;
+  }
+
+  filter(ids: readonly string[]): string[] {
+    return ids.filter((id) => !this.has(id));
+  }
+}
+
+/** Shared by the slideshow and the Photos viewer. */
+export const badPhotos = new BadPhotos();
 
 /* ------------------------------ show / hide state ------------------------------ */
 
