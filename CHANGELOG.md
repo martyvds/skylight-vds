@@ -34,13 +34,13 @@ shown in the HA UI lives in [`ha-addon/CHANGELOG.md`](ha-addon/CHANGELOG.md).
   restart). On startup each screen is reconciled to the state the schedule
   implies. Off wins over dimming: no brightness is sent while the screen is
   scheduled off. Demo mode only logs the actions.
-- **Package detected pill.** New `package_entity` (an `event.*` entity whose
-  state is the last detection time, or a `binary_sensor.*`),
-  `package_alert_hours` (default 0, until tapped) and `package_event_types`. A gently
-  pulsing red pill shows in the header (static with reduced motion / perf
-  mode) and on the screensaver; a tap dismisses it on every screen.
-  Dismissals and expiries are persisted, so a reload never re-flashes an old
-  detection.
+- **Package detected pill.** New `package_entity`, preferably a persistent
+  `input_boolean.*` helper (or a `switch.*`) owned by Home Assistant: the pill
+  shows while it is on, and a tap turns it off. Also supports `binary_sensor.*`
+  (local dismiss until the state changes) and, as a secondary mode, `event.*`
+  with `package_alert_hours` (default 0, until tapped) and `package_event_types`.
+  A gently pulsing red pill shows in the header (static with reduced motion /
+  perf mode) and on the screensaver; a tap dismisses it on every screen.
 
 ## 0.1.9
 

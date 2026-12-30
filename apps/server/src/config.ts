@@ -285,8 +285,8 @@ const rawSchema = z.object({
   printers: list(printerItem),
   /** Wall screens with optional hardware services (Settings tab + scheduler). */
   screens: list(screenItem),
-  /** Package detection: an event.* (last detection timestamp) or binary_sensor.* entity. Read-only. */
-  package_entity: optEntity(['event', 'binary_sensor']),
+  /** Package detection: input_boolean.* / switch.* (HA owns the state), binary_sensor.*, or event.*. */
+  package_entity: optEntity(['input_boolean', 'binary_sensor', 'switch', 'event']),
   package_alert_hours: z.preprocess(intOpt, z.number().int().min(0).max(168).default(DEFAULT_PACKAGE_ALERT_HOURS)),
   /** event.* only: event_type values that count (empty = any). */
   package_event_types: z.preprocess(
@@ -389,7 +389,7 @@ export interface ScreenConfig {
 }
 
 export interface PackageConfig {
-  /** event.* or binary_sensor.* (null = no package pill). */
+  /** input_boolean.*, binary_sensor.*, switch.* or event.* (null = no package pill). */
   entity: string | null;
   alertHours: number;
   eventTypes: string[];
@@ -829,7 +829,7 @@ export const DEMO_DASHBOARD_RAW = {
     },
     { id: 'hallway', label: 'Hallway' },
   ],
-  package_entity: 'event.front_door_package',
+  package_entity: 'input_boolean.package_waiting',
   package_alert_hours: 0,
   package_event_types: [],
   printers: [

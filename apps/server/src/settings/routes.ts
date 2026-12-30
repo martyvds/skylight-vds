@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { DEFAULT_SCREEN_ID, type DashboardConfig, type ScreenConfig } from '../config.js';
 import type { HaClient } from '../ha/types.js';
 import type { Broadcaster, SettingsMessage } from '../broadcast.js';
-import type { PackageMonitor } from '../package.js';
+import { PackageDismissError, type PackageMonitor } from '../package.js';
 import type { ScreenActions } from './actions.js';
 import { capabilitiesOf, defaultsFor, effectiveSettings, type Capabilities, type EffectiveSettings } from './schedule.js';
 import { settingsPatchSchema, type ScreenSettings, type SettingsStore } from './store.js';
@@ -204,8 +204,17 @@ export function mountSettingsRoutes(app: Express, deps: SettingsRouteDeps): void
     }),
   );
 
-  app.put('/api/package/dismiss', (_req, res) => {
+  const dismissPackage = wrap(async (_req, res) => {
     if (!deps.packages.configured) return res.status(404).json({ error: 'package entity not configured' });
-    res.json({ demo: deps.demo, ...deps.packages.dismiss() });
+    try {
+      const st = await deps.packages.requestDismiss();
+      return res.json({ demo: deps.demo, ...st });
+    } catch (err) {
+      if (err instanceof PackageDismissError) return res.status(502).json({ error: err.message });
+      throw err;
+    }
   });
+  app.post('/api/package/dismiss', dismissPackage);
+  // Older clients used PUT.
+  app.put('/api/package/dismiss', dismissPackage);
 }

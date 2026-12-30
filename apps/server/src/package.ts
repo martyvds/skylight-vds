@@ -3,14 +3,17 @@ import type { HaClient, HaState } from './ha/types.js';
 import type { PackageMarkers, SettingsStore } from './settings/store.js';
 
 /**
- * "Package detected" pill. The package entity is read-only:
+ * "Package detected" pill.
  *
- * - event.*: the state is the ISO timestamp of the last detection (it never
+ * - input_boolean.* / switch.*: HA owns the state. Active while "on"; a tap
+ *   calls <domain>.turn_off and the pill hides once the state is "off".
+ * - binary_sensor.*: active while "on"; a tap dismisses locally until the
+ *   state changes again.
+ * - event.* (secondary mode): the state is the ISO timestamp of the last detection (it never
  *   clears by itself), attribute event_type. Active when the timestamp is
  *   valid, newer than the dismissed / expired markers, within
  *   package_alert_hours of now, and (when package_event_types is set) the
  *   event_type is listed.
- * - binary_sensor.*: active while "on" (and not dismissed since it turned on).
  * - unknown / unavailable / invalid: inactive.
  */
 
@@ -37,6 +40,12 @@ const ms = (iso: string | null | undefined): number | null => {
   return Number.isFinite(t) ? t : null;
 };
 
+export class PackageDismissError extends Error {
+  constructor() {
+    super('Could not clear the package alert in Home Assistant');
+  }
+}
+
 /** Pure: evaluate a package entity state against the persisted markers. */
 export function evaluatePackage(
   state: Pick<HaState, 'entity_id' | 'state' | 'attributes' | 'last_changed'> | null,
@@ -50,6 +59,12 @@ export function evaluatePackage(
   const value = String(state.state ?? '').trim();
   if (value === '' || value === 'unknown' || value === 'unavailable') return none;
   const dismissed = ms(markers.dismissedAt);
+
+  if (domain === 'input_boolean' || domain === 'switch') {
+    if (value !== 'on') return none;
+    const since = ms(state.last_changed) ?? now;
+    return { active: true, detectedAt: since, expired: false, eventType: null };
+  }
 
   if (domain === 'binary_sensor') {
     if (value !== 'on') return none;
@@ -80,7 +95,7 @@ export function evaluatePackage(
 
 export interface PackageMonitorOptions {
   config: PackageConfig;
-  ha: Pick<HaClient, 'getState' | 'onStateChange'>;
+  ha: Pick<HaClient, 'getState' | 'onStateChange'> & Partial<Pick<HaClient, 'callService'>>;
   store: SettingsStore;
   now?: () => number;
   log?: (msg: string) => void;
@@ -96,6 +111,8 @@ export class PackageMonitor {
   private last: string | null = null;
   private timer: NodeJS.Timeout | null = null;
   private unsubscribe: (() => void) | null = null;
+  private pendingDismiss: Promise<PackageStatus> | null = null;
+  private liveRevision = 0;
 
   constructor(opts: PackageMonitorOptions) {
     this.o = opts;
@@ -111,6 +128,7 @@ export class PackageMonitor {
     if (!id || this.unsubscribe) return;
     this.unsubscribe = this.o.ha.onStateChange((entityId, s) => {
       if (entityId !== id) return;
+      this.liveRevision++;
       this.state = s;
       this.update();
     });
@@ -132,7 +150,10 @@ export class PackageMonitor {
     const id = this.o.config.entity;
     if (id) {
       try {
-        this.state = await this.o.ha.getState(id);
+        const rev = this.liveRevision;
+        const next = await this.o.ha.getState(id);
+        // A live change that arrived while reading is newer than this read.
+        if (rev === this.liveRevision) this.state = next;
       } catch {
         /* keep the last known state */
       }
@@ -166,7 +187,33 @@ export class PackageMonitor {
     };
   }
 
-  /** Dismiss the current detection for every screen. */
+  /** Tap on the pill: turn off an HA-owned flag, or dismiss locally. */
+  requestDismiss(): Promise<PackageStatus> {
+    const id = this.o.config.entity;
+    const domain = id?.split('.')[0];
+    if (!id || (domain !== 'input_boolean' && domain !== 'switch')) {
+      return new Promise((resolve) => resolve(this.dismiss()));
+    }
+    if (!this.pendingDismiss) {
+      const run = async (): Promise<PackageStatus> => {
+        try {
+          if (!this.o.ha.callService) throw new Error('service calls unavailable');
+          await this.o.ha.callService(domain, 'turn_off', { entity_id: id });
+        } catch {
+          this.o.log?.('[package] could not turn off the package entity in Home Assistant');
+          throw new PackageDismissError();
+        }
+        // Only the actual HA state decides visibility.
+        return this.refresh();
+      };
+      this.pendingDismiss = run().finally(() => {
+        this.pendingDismiss = null;
+      });
+    }
+    return this.pendingDismiss;
+  }
+
+  /** Dismiss the current detection locally for every screen. */
   dismiss(): PackageStatus {
     this.o.store.updatePackage({ dismissedAt: new Date(this.now()).toISOString() });
     return this.update();

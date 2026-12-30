@@ -157,7 +157,13 @@ export class DemoHaClient implements HaClient {
           event_types: [type],
         });
       } else {
-        this.set(pkg, 'on', { friendly_name: 'Front door package', device_class: 'occupancy' });
+        this.set(
+          pkg,
+          'on',
+          pkg.startsWith('binary_sensor.')
+            ? { friendly_name: 'Front door package', device_class: 'occupancy' }
+            : { friendly_name: 'Package waiting' },
+        );
       }
     }
 

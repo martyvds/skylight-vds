@@ -208,10 +208,14 @@ screens:
     screen_off_service: rest_command.hallway_screen_off
 
 # --- Package detected pill (0.1.10) -----------------------------------------
-# event.* entity (state = ISO time of the last detection, attribute
-# event_type) or binary_sensor.* (on = package). Read-only. The red pill shows
-# in the header for package_alert_hours after a detection; a tap dismisses it
-# on every screen.
-package_entity: ""            # e.g. event.front_door_package
-package_alert_hours: 0        # 0 = until tapped; 1-168 expires after that many hours
+# Recommended: a persistent input_boolean.* helper owned by Home Assistant.
+# Show the red pill while on, hide it when off (e.g. when the package is picked
+# up). A tap turns the input_boolean (or switch.*) off. A binary_sensor.* is
+# dismissed locally until its state changes. See the README for example
+# automations.
+package_entity: ""            # e.g. input_boolean.package_waiting
+# Secondary mode: set package_entity to an event.* entity (state = ISO time of
+# the last detection, attribute event_type), e.g. event.front_door_package.
+# The two options below apply to event.* only.
+package_alert_hours: 0        # event.* only; 0 = until tapped; 1-168 expires after that many hours
 package_event_types: []       # event.* only; empty = any event_type, e.g. [package_detected]

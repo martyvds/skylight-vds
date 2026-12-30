@@ -7,7 +7,7 @@ import { useResource } from './useResource';
 /**
  * "Package detected" pill state. The BFF evaluates the package entity
  * (apps/server/src/package.ts) and pushes changes over /ws; a tap dismisses
- * it for every screen (PUT /api/package/dismiss).
+ * it for every screen (POST /api/package/dismiss).
  */
 interface PackageValue {
   active: boolean;
@@ -28,20 +28,36 @@ export function PackageProvider({ config, children }: { config: UiConfig; childr
   const { client } = useLive();
   const refresh = useRef(r.refresh);
   refresh.current = r.refresh;
+  const pending = useRef(false);
+  const liveVersion = useRef(0);
 
   useEffect(() => {
     if (!client || !enabled) return;
     const seen = client.getPackage();
     if (seen) mutate(() => seen);
-    return client.onPackage((st) => mutate(() => st));
+    return client.onPackage((st) => {
+      liveVersion.current++;
+      mutate(() => st);
+    });
   }, [client, enabled, mutate]);
 
   const dismiss = useCallback(() => {
-    mutate((p) => ({ ...p, active: false, detectedAt: null }));
-    api.put<PackageStatus>('api/package/dismiss', {}).then(
-      (st) => mutate(() => st),
-      () => refresh.current(),
-    );
+    if (pending.current) return;
+    pending.current = true;
+    const before = liveVersion.current;
+    // No optimistic hide: an HA-owned flag hides only once its state is off.
+    api
+      .post<PackageStatus>('api/package/dismiss', {})
+      .then(
+        (st) => {
+          // Keep a live update that arrived in the meantime.
+          if (liveVersion.current === before) mutate(() => st);
+        },
+        () => refresh.current(),
+      )
+      .finally(() => {
+        pending.current = false;
+      });
   }, [mutate]);
 
   const active = enabled && r.data?.active === true;

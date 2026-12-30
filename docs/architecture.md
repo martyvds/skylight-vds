@@ -158,7 +158,7 @@ dropped and retried.
 | `PUT /api/settings?screen=<id>` | partial update (null = reset an override), zod-validated (`400`), persisted, broadcast as a `settings` message; a saved `brightness` is applied when the screen has a brightness service (`applyError` on failure) |
 | `POST /api/settings/test?screen=<id>` | `{ action: "brightness" \| "screen_cycle", brightness? }`: `409` when the service isn't configured for that screen, `429` within 3 s of the last test or while a cycle runs; `screen_cycle` answers `202` and runs off → 10 s → on in the background |
 | `GET /api/package` | `{ configured, active, detectedAt, eventType }` (see [Package pill](#package-detected-pill-0110)) |
-| `PUT /api/package/dismiss` | dismiss for every screen (persisted, broadcast); `404` without `package_entity` |
+| `POST /api/package/dismiss` (also `PUT`) | dismiss for every screen; turns off an `input_boolean.*` / `switch.*` in HA, otherwise persists a local dismissal; `404` without `package_entity`, `502` when HA fails |
 | `WS /ws` | `snapshot` then `state` messages, configured entities only; plus `settings` (per screen: effective screensaver timing) and `package` messages, sent on connect and on change |
 | `GET /*` | built web app with SPA fallback (`WEB_DIST`) |
 
@@ -577,8 +577,9 @@ other one is tried, so either link works for either kind of album.
 - **Screen services** (`screens[].*_service`) are called only by the server,
   only for the screen named in the request or schedule, and never appear in
   any response or log line; the browser gets capability booleans.
-  `status_entity` and `package_entity` are streamed read-only (not in the
-  service allowlist).
+  `status_entity` and `package_entity` are not in the generic service
+  allowlist. The dedicated package dismiss route can only turn off the
+  configured `input_boolean.*` or `switch.*` package entity.
 - **Direct port 8099** has no authentication by design, because the kiosk can't
   log in to HA. Keep it on a trusted LAN, or disable it and use ingress.
 - Public repo hygiene: no tokens, private IPs, MAC addresses or personal
@@ -642,20 +643,26 @@ whose capability is true.
 ## Package detected pill (0.1.10)
 
 `apps/server/src/package.ts`: `evaluatePackage` (pure) and `PackageMonitor`
-(subscribes to the entity read-only via `ha.onStateChange`, re-checks expiry
-every minute, persists markers, publishes `package` messages).
+(subscribes to the entity via `ha.onStateChange`, re-checks event expiry every
+minute, persists markers, publishes `package` messages).
 
-- `event.*`: active when the state is an ISO timestamp, newer than
+- `input_boolean.*` / `switch.*` (primary mode): HA owns the state. Active only
+  while `on`, regardless of local dismissal or expiry markers. A tap calls
+  `<domain>.turn_off` for the configured entity; the request body cannot choose
+  another entity. The pill hides when the HA state is `off`.
+- `binary_sensor.*`: active while `on` and not dismissed since `last_changed`.
+  A tap persists a local dismissal and calls no HA service.
+- `event.*` (secondary mode): active when the state is an ISO timestamp, newer than
   `dismissedAt` and `expiredAt`, within `package_alert_hours` when that is greater than 0 (0 = until tapped), and
   (when `package_event_types` is non-empty) `event_type` is listed. A
   detection that ages out is persisted as `expiredAt` so it never comes back.
-- `binary_sensor.*`: active while `on` and not dismissed since `last_changed`.
 - `unknown` / `unavailable` / invalid: inactive.
 
 The header shows a red pill with a gentle opacity pulse on a pseudo-element
 (static with `prefers-reduced-motion` or `.perf`); the screensaver shows a
-non-interactive copy. A tap calls `PUT /api/package/dismiss`. Demo mode seeds
-`event.front_door_package` with a detection 20 minutes before start.
+non-interactive copy. A tap calls `POST /api/package/dismiss` (`PUT` remains
+supported) and waits for the resulting state. Demo mode seeds
+`input_boolean.package_waiting` as `on`.
 
 ## 3D house tab (0.1.7)
 

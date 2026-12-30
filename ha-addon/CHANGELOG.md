@@ -14,10 +14,12 @@
   kiosk API key in the rest_command, not in the add-on). Each tablet opens
   the dashboard with `?screen=<id>`. The add-on runs the schedule itself, so
   it works with no browser open.
-- **Package detected pill.** Set `package_entity` (an `event.*` or
-  `binary_sensor.*` entity) to show a pulsing red "Package detected" pill in
-  the header for `package_alert_hours` (default 0, until tapped). Tap to dismiss it on all
-  screens. `package_event_types` limits which event types count.
+- **Package detected pill.** Set `package_entity`, preferably to a persistent
+  `input_boolean.*` helper (or a `switch.*`), to show a pulsing red
+  "Package detected" pill while it is on. Tapping turns the helper off.
+  `binary_sensor.*` is dismissed locally until its state changes. As a secondary
+  mode, `event.*` uses `package_alert_hours` (default 0, until tapped) and
+  `package_event_types`.
 
 ## 0.1.9
 

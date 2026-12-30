@@ -83,7 +83,7 @@ screensaver_quiet_mode: clock    # clock | dim | off
 house3d_path: ""                 # 3D tab model, e.g. /share/skylight/house.html (empty = none)
 house3d_lights_entity: ""        # entity that drives the model's Lights toggle (empty = none)
 screens: []                      # wall tablets for the Settings tab + schedule (see "Settings tab" below)
-package_entity: ""               # event.* / binary_sensor.* for the Package detected pill (empty = none)
+package_entity: ""               # input_boolean.* preferred; also switch.* / binary_sensor.* / event.* (empty = none)
 package_alert_hours: 0
 package_event_types: []
 ```
@@ -315,23 +315,76 @@ screens:
 
 Set `package_entity` to show a gently pulsing red **Package detected** pill in
 the header (static with reduced motion or perf mode), also on the
-screensaver. A tap dismisses it on every screen.
+screensaver. The recommended setup is a persistent Home Assistant
+`input_boolean` helper: Home Assistant owns the state, and the dashboard
+follows it.
 
 ```yaml
-package_entity: event.front_door_package   # or a binary_sensor.*
-package_alert_hours: 0                     # 0 = until tapped; 1-168 expires after that many hours
-package_event_types: [package_detected]    # event.* only; [] = any event_type
+package_entity: input_boolean.package_waiting   # or switch.*, binary_sensor.*, or event.*
 ```
 
-- **`event.*`**: the state is the time of the last detection (it never clears
-  by itself). The pill shows while that time is valid, newer than the last
-  dismissal or expiry. If `package_alert_hours` is greater than 0, it must also be newer than that many hours; 0 means it stays until tapped. When
-  `package_event_types` is set, the `event_type` attribute must be listed.
-  An expired detection is saved as expired, so reloads never re-flash it.
-- **`binary_sensor.*`**: the pill shows while it is `on` (until dismissed;
-  it comes back the next time the sensor turns on).
-- `unknown` / `unavailable` / invalid states never show the pill. The entity
-  is read-only.
+- **`input_boolean.*` / `switch.*`**: the pill shows while the entity is `on` and
+  hides when it is `off`, for example when an automation clears it after the
+  package is picked up. Tapping the pill calls `input_boolean.turn_off` (or
+  `switch.turn_off`) through the dashboard server; the pill hides on every
+  screen once the state goes `off`. If Home Assistant fails, the pill stays.
+  `package_alert_hours` and `package_event_types` do not affect these entities.
+- **`binary_sensor.*`**: the pill shows while it is `on`. Tapping dismisses it
+  locally on the dashboard until the sensor's state changes again; nothing is
+  written to Home Assistant.
+- `unknown` / `unavailable` / invalid states never show the pill.
+
+### Example Home Assistant automations
+
+Create a toggle helper named Package waiting
+(`input_boolean.package_waiting`), or define `input_boolean` in
+configuration. Add these two automations to `automations.yaml`, replacing
+the entity names with your own. The first turns the flag on when a package is
+detected; the second clears it when the front door is unlocked.
+
+```yaml
+- alias: Package detected
+  triggers:
+    - trigger: state
+      entity_id: event.front_door_package
+  conditions:
+    - condition: template
+      value_template: "{{ trigger.to_state is not none and trigger.to_state.attributes.get('event_type') == 'detected' }}"
+  actions:
+    - action: input_boolean.turn_on
+      target:
+        entity_id: input_boolean.package_waiting
+
+- alias: Package picked up
+  triggers:
+    - trigger: state
+      entity_id: lock.front_door
+      to: unlocked
+  actions:
+    - action: input_boolean.turn_off
+      target:
+        entity_id: input_boolean.package_waiting
+```
+
+Adjust the event type if your package sensor reports a different one.
+
+### Secondary mode: event entities
+
+Instead of a helper, `package_entity` can point directly at an `event.*` entity,
+whose state is the time of the last detection (it never clears by itself).
+
+```yaml
+package_entity: event.front_door_package
+package_alert_hours: 0                     # 0 = until tapped; 1-168 expires after that many hours
+package_event_types: [detected]            # event.* only; [] = any event_type
+```
+
+In this mode the pill shows while that time is valid and newer than the last
+dismissal or expiry. `package_alert_hours` defaults to 0, meaning it stays until
+tapped; a positive number hides it after that many hours. Tapping dismisses it
+locally on every screen. When `package_event_types` is set, the `event_type`
+attribute must be listed. Dismissals and expiries are persisted, so reloads
+never re-flash an old detection.
 
 ## Ingress and direct access
 
